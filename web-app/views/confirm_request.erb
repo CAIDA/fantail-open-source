@@ -1,0 +1,33 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Account Management - FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+</head>
+<body>
+  <h1>FANTAIL Account Activated</h1>
+
+  <p>
+    You can now log in with your email address and the following password:
+
+    <blockquote style="font-size: 125%; font-weight: bold;">
+      <tt><%= @password %></tt>
+    </blockquote>
+
+    <i>Note:</i> This is your assigned password that you will use whenever
+    you <a href="/login">log in to FANTAILa</a>, so please record this
+    somewhere securely.  You will <i>not</i> be able to view this URL again
+    to retrieve this password.
+  </p>
+
+  <p>
+  Please contact &lt;SUPPORT_EMAIL&gt;
+  if you have questions or need assistance.
+  </p>
+
+  <%= erb :_footer %>
+</body>
+</html>

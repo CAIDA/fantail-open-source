@@ -1,0 +1,60 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>View Query Results - FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/description.css"/>
+  <link rel="stylesheet" type="text/css" href="/trace.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    p.result_title {
+      font-size: 125%;
+    }
+
+    table.diversity {
+      white-space: nowrap;
+      border: 2px solid #9081c6;
+      border-collapse:collapse;
+      margin: 20px;
+    }
+
+    table.diversity th {
+      text-align: center;
+      border-bottom: 2px solid #9081c6;
+      border-left: 2px solid #9081c6;
+      border-right: 2px solid #9081c6;
+    }
+
+    table.diversity td {
+      text-align: center;
+      padding: 5px;
+      border-top: 2px solid #9081c6;
+      border-bottom: 2px solid #9081c6;
+      border-left: 2px solid #9081c6;
+      border-right: 2px solid #9081c6;
+    }
+
+    table.diversity td.rowspan  {
+      border-top: hidden;
+    }
+  </style>
+</head>
+<body>
+  <%= erb :_navigation_bar_top %>
+
+  <h1>Query Data Processing Results</h1>
+
+  <%= styled_flash %>
+
+  <h2><%= erb :_trace_query_description %></h2>
+
+  <p><a href="results/<%= @task[:result_id] %>.out">Download results<a></p>
+
+  <%= erb :_reexecute_trace_query %>
+
+  <%= erb :_navigation_bar_bottom_listing %>
+  <%= erb :_footer %>
+</body>
+</html>

@@ -1,0 +1,15 @@
+#!/bin/sh
+
+# Creates a per-year index for each monitor given on stdin.
+
+SERVER=${1:?need SERVER}
+YEAR=${2:?need YEAR}
+
+while read M; do
+    INDEX_NAME="traces.$M.$YEAR"
+    echo $INDEX_NAME
+    curl --silent -H "Content-Type: application/json" -XPUT "$SERVER:9200/$INDEX_NAME" --data-binary "@elasticsearch-api-input/trace-mapping-min.json"
+    echo
+done
+
+#curl --silent "$SERVER:9200/_cat/indices?v"

@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## Generates vantage point metadata file used to populate web page.
+##
+#############################################################################
+
+"""Usage:
+  gen-vp-metadata [options]
+  gen-vp-metadata --vp-avail=<vp-avail.json>
+  gen-vp-metadata (-h | --help)
+  gen-vp-metadata --version
+
+Options:
+  -h --help    Show this screen.
+  --version    Show version.
+"""
+
+import requests
+import json
+import sys
+
+from docopt import docopt
+args = docopt(__doc__, version='0.1')
+
+g_vp_avail_file = args["--vp-avail"]
+
+# TODO check that file exists here
+with open(g_vp_avail_file) as infile:
+    vp_avail = json.load(infile)
+
+response = requests.post(
+    '<METADATA_GRAPHQL_URL>',
+    json={'query': '{monitors{name,org_type}}'}
+)
+
+# TODO check that response is well-formed and output any errors
+metadata_in = response.json()['data']['monitors']
+metadata_out = []
+for entry in metadata_in:
+    new_entry = {}
+    vp_name = entry['name']
+    vp_orgtype = entry['org_type'] or 'unclassified'
+    if vp_name is not None and vp_name in vp_avail:
+        new_entry['vp'] = vp_name
+        new_entry['orgtype'] = vp_orgtype.lower()
+        metadata_out.append(new_entry)
+
+json.dump(metadata_out, sys.stdout, separators=(',', ':'))

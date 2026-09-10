@@ -1,0 +1,171 @@
+#!/usr/bin/env ruby
+
+#############################################################################
+## Runs as user <DEPLOY_USER> on <PRODUCTION_HOST> and handles successful/failed FANTAIL
+## results reported over Redis, recording a suitable record to FANTAIL's
+## state.db.
+#
+#############################################################################
+
+require 'rubygems'
+require 'optparse'
+require 'thread'
+require 'json'
+
+require 'amalgalite'
+require 'redis'
+
+Thread.abort_on_exception = true
+
+$options = OpenStruct.new
+$options.redis_host = "127.0.0.1"
+$options.redis_port = 6379
+$options.redis_db = 1
+$options.public_dir = "/opt/fantail/web-app/public/results"
+$options.state_db = "/opt/fantail/web-app/state.db"
+
+opts = OptionParser.new
+
+opts.on("--host", "=STR",
+        "Redis host (#{$options.redis_host})") do |v|
+  $options.redis_host = v
+end
+
+opts.on("--port", "=NUM", Integer,
+        "Redis port (#{$options.redis_port})") do |v|
+  $options.redis_port = v
+end
+
+opts.on("--db", "=NUM", Integer,
+        "Redis DB to use (#{$options.redis_db})") do |v|
+  $options.redis_db = v
+end
+
+opts.on("--public-dir", "=PATH",
+	"web server public HTML document directory") do |v|
+  $options.public_dir = v
+end
+
+opts.on("--state-db", "=PATH",
+	"location of the state database file") do |v|
+  $options.state_db = v
+end
+
+opts.on("-v", "--[no-]verbose", TrueClass, "show detailed progress") do |v|
+  $options.verbose = v
+end
+
+begin
+  ARGV.replace opts.parse(*ARGV)
+rescue OptionParser::ParseError
+  $stderr.puts "ERROR: " + $!.to_s
+  $stderr.puts opts
+  exit 1
+end
+
+
+#===========================================================================
+
+class ResultHandler
+
+  def initialize
+    @db = Amalgalite::Database.new $options.state_db, "r+"
+    @db.define_busy_handler do |n| true end   # always retry on busy
+
+    @redis = Redis.new host: $options.redis_host, port: $options.redis_port,
+                       db: $options.redis_db
+  end
+
+
+  def start
+    loop do
+# need newer Redis client for blmove
+#      task_id = @redis.blmove "completed_tasks", "completed_tasks.wip",
+#                              "LEFT", "RIGHT"
+      _, task_id = @redis.blpop "completed_tasks", 0
+      $stderr.printf "task_id: %p\n", task_id if $options.verbose
+      task_json = @redis.get "task:#{task_id}"
+      task = JSON.load task_json
+
+      case @redis.hget "task_state:#{task_id}", "status"
+      when "succeeded" then handle_succeeded task_id, task
+      when "failed" then handle_failed task_id, task
+      else
+        $stderr.printf "INTERNAL ERROR: malformed task_state:%s:status=%p\n",
+                       task_id.to_i, status
+      end
+
+#      @redis.rpop "completed_tasks.wip"
+    end
+  end
+
+
+  private # =================================================================
+
+  def handle_succeeded(task_id, task)
+    submitter = task["submitter"]
+    result_id = task["result_id"]
+
+    public_path = $options.public_dir + "/#{result_id}.out"
+
+    $stderr.printf "succeeded: %s\n", public_path if $options.verbose
+
+    case submitter
+    when "web" then insert_completed result_id, "success"
+    when "api" then update_api_status result_id, "finished", public_path
+    else raise "BUG"
+    end
+  end
+
+
+  # XXX TODO the error_message key isn't meant for the end user
+  def handle_failed(task_id, task)
+    submitter = task["submitter"]
+    result_id = task["result_id"]
+    message = @redis.hget "task_state:#{task_id}", "error_message"
+
+    $stderr.printf "%s failed: %s\n", result_id, message if $options.verbose
+
+    case submitter
+    when "web" then insert_completed result_id, "error:" + message
+    when "api" then update_api_status result_id, "error", message
+    else raise "BUG"
+    end
+  end
+
+
+  def update_api_status(result_id, status, details)
+    @db.execute "UPDATE FANTAIL_Tasks
+                 SET updated=?, status=?, details=?
+                 WHERE id=? ", Time.now.to_i, status, details, result_id
+  end
+
+
+  def insert_completed(result_id, status)
+    @db.transaction do
+      @db.execute "DELETE FROM Unfinished WHERE result_id=?", result_id
+
+      @db.execute "INSERT INTO Completed
+                  VALUES(?, ?, ?)",
+                  result_id, Time.now.to_i, status
+    end
+  end
+
+
+  def sh(command)
+    $stderr.puts command
+    unless system command
+      message = sprintf "ERROR: couldn't execute '%s'", command
+      $stderr.puts message
+    end
+  end
+
+end
+
+
+#############################################################################
+# MAIN
+#############################################################################
+
+handler = ResultHandler.new
+handler.start()

@@ -1,0 +1,28 @@
+// Main data about a single trace.
+{
+    "trace_id": "...",     // opaque foreign key referring to offline store
+    "vp_name": "example-vp",
+    //"vp_addr": "192.0.2.1",
+    //"vp_asn": 1234,
+    //"vp_country": "US",   // XXX store as metadata elsewhere, and ...
+    //"vp_type": "residential",  // ... select by vp_name explicitly
+    "stop_reason": "LOOP",      // trace status
+    "stop_data": 0,
+    //"timestamp": 123456.789,  // XXX use scaled_float? or long in microsecs?
+    "timestamp": 123456,
+    "timestamp_usec": 789,
+    "dest_rtt_ms": 123.45,   // XXX use scaled_float? or int in microsecs?
+    "path_len": 12,
+    "has_mpls": true,
+    "src_addr": "192.0.2.1",
+    "dest_addr": "198.51.100.1",
+    "hop_addrs": [ "192.0.2.1", "198.51.100.1" ]
+}
+
+
+// Hop object.
+{
+    "trace_id": "...",
+    "hop": 5,
+    "hop_addr": "192.0.2.1"
+}

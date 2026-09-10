@@ -1,0 +1,21 @@
+<table id='navbar_top'>
+  <tr>
+    <td style='width: 55px'> 
+      <img src="/fantail-icon.png" style="vertical-align: middle; width:50px;float:left;">
+    </td>
+
+    <td class='navigation' style='vertical-align: middle; height: 60px;'>
+      <a href="/">Home</a> &nbsp;| &nbsp;
+      <a href="/about">About</a> &nbsp;| &nbsp;
+      <a href="https://www.caida.org/projects/fantail/">Project Page</a>
+    </td>
+
+    <td class='session'>
+    <% if @username %>
+      Hello, <b><%= @username %></b> | <a href="/logout">Logout</a>
+    <% else %>
+      <a href="/login">Login</a>
+    <% end %>
+    </td>
+  </tr>
+</table>

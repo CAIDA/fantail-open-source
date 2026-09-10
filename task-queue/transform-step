@@ -1,0 +1,747 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## Transforms input traces into unique hop addresses, IP links, IP paths,
+## RTT statistics, etc.
+##
+#############################################################################
+
+"""Usage:
+  transform-step [options] (hop-addrs|ip-links|ip-paths|ip-rtts|peering-links|router-graph) TASK_ID STEP_INDEX FILE
+  transform-step (-h | --help)
+  transform-step --version
+
+Options:
+  --filter ASNUMS  Only output IP/peering links involving target ASes.
+  -F FORMAT     Print results in json/text format.
+  --outdir PATH  Output directory [default: .].
+  --tmpdir PATH  Temp directory [default: .].
+  --debug       Print additional debugging information.
+  -h --help     Show this screen.
+  --version     Show version.
+
+NOTES:
+
+  * Specify --filter as a comma-separated list of AS numbers;
+    e.g., "701,702,1.100", where "1.100" is a 32-bit AS number in dotted
+    decimal format.
+
+    Filtering is only supported for ip-links (in JSON format only),
+    peering-links, and router-graph; and the input traces must have
+    AS annotations.
+
+  * Not all transforms support non-text output.  JSON output will include
+    more information (such as trace annotations) than text output.
+
+    Currently, JSON format is only supported for ip-links, peering-links,
+    and router-graph.  However, peering-links and router-graph will always
+    output JSON format regardless of -F.
+"""
+
+import collections
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from docopt import docopt
+args = docopt(__doc__, version='0.1')
+
+#---------------------------------------------------------------------------
+
+# Keep these keys in alphabetical order.
+ANNOTATION_KEYS = ["alias_set", "asnum", "hostnames", "ixp"]
+
+g_scriptdir = os.path.dirname(__file__)
+g_task_id = args["TASK_ID"]
+g_step_index = args["STEP_INDEX"]
+g_file = args["FILE"]
+g_outdir = args["--outdir"]
+g_tmpdir = args["--tmpdir"]
+g_debug = args["--debug"]
+
+if args["--filter"]:
+   g_filter = set(args["--filter"].split(","))
+else:
+   g_filter = None
+
+g_print_format = args["-F"]
+if g_print_format is not None and g_print_format not in ["json", "text"]:
+   print("ERROR: -F argument must be 'json' or 'text'", file=sys.stderr)
+   sys.exit(1)
+
+tempfile.tempdir = g_tmpdir
+
+if not os.path.exists(g_file):
+   print(f"ERROR: input file {g_file} doesn't exist", file=sys.stderr)
+   sys.exit(1)
+
+#---------------------------------------------------------------------------
+
+def extract_data(step, fn):
+   tf = tempfile.NamedTemporaryFile(mode="w", prefix=(step + "-"),
+                                    dir=g_tmpdir, delete=False)
+   with open(g_file, "r") as f:
+      for line in f:
+         trace = json.loads(line) # don't catch json.decoder.JSONDecodeError
+         fn(tf, trace)
+
+   tf.close()
+   return tf.name
+
+
+def execute_command(step, command):
+   if g_debug:
+      print(command, file=sys.stderr)
+
+   tf = tempfile.NamedTemporaryFile(mode="w", prefix=(step + "-"),
+                                    dir=g_tmpdir, delete=False)
+   result = subprocess.run(command, stdout=tf, shell=True)
+   tf.close()
+
+   if result.returncode == 0:
+      outpath = f"{g_outdir}/{g_task_id}_{g_step_index}.out"
+      shutil.move(tf.name, outpath)
+      os.chmod(outpath, 0o664)  # tempfile was created with mode 0o600
+
+   return result.returncode
+
+
+# XXX This is now supplanted by new_extract_ip_path(), but not all code has
+#     been converted yet to use new_extract_ip_path().  When that happens,
+#     this function should be removed and new_extract_ip_path() renamed to
+#     extract_ip_path().
+#
+# Returns [ (hop_num, { hop_address }) ], sorted by hop_num.
+def extract_ip_path(trace):
+   path = collections.defaultdict(set)  # hop_num => { address }
+   seen = {}  # address => hop_num; need for loop detection
+
+   for hop in trace.get("hops", []):
+      addr = hop["addr"]
+      hop_num = hop["probe_ttl"]
+
+      seen_hop_num = seen.get(addr)
+      if seen_hop_num is not None and seen_hop_num < hop_num - 1:
+#         print("deleting hops {} to {}".format(seen_hop_num + 1, hop_num))
+         for n in list(filter(lambda n: n > seen_hop_num, path.keys())):
+#            print(n)
+            del path[n]
+
+         break  # only allow loops involving repeated addrs in adjacent hops
+
+      # Note: Ignore (erroneous) TTL-exeeded responses from the destination.
+      # XXX:  We only accept echo-reply (icmp_type == 0), which assumes
+      #       we're sending echo-request probes, so this won't work for
+      #       UDP/TCP traceroute.
+      if addr == trace["dest_addr"] and hop["icmp_type"] == 0:
+         if hop_num in path:
+            del path[hop_num] # discard addresses at the same hop as resp dest
+
+         path[hop_num].add("D" + addr)
+         break
+
+      seen[addr] = hop_num
+      path[hop_num].add(addr)
+
+   return sorted(path.items())
+
+
+# Returns [ (hop_num, [ (hop_addr, is_dest, annotations) ]) ],
+# sorted by hop_num.
+#
+# if 'json_format' is false, then <annotations> will be None.
+# Otherwise, <annotations> will be a dict with the following keys:
+#
+#    {"alias_set": {}, "asnum": {}, "hostnames": {}, "ixp": {}}
+#
+# Only the annotation fields found in the input trace will be set on the
+# <annotations> dict, and the keys of the <annotations> dict will always be
+# inserted in the above order (that is, alphabetical) to ensure the dict
+# can be converted to a JSON string that can be compared deterministically
+# with other such JSON strings.
+def new_extract_ip_path(trace, json_format=False):
+   path = collections.defaultdict(list)  # hop_num => [ (hop_addr, ...) ]
+   seen = {}  # address => hop_num; needed for loop detection
+
+   for hop in trace.get("hops", []):
+      if json_format:
+         annotations = {k: hop[k] for k in ANNOTATION_KEYS if k in hop}
+      else:
+         annotations = None
+
+      addr = hop["addr"]
+      hop_num = hop["probe_ttl"]
+
+      seen_hop_num = seen.get(addr)
+      if seen_hop_num is not None:
+         if seen_hop_num < hop_num - 1:
+            # We only allow loops involving repeated addrs in adjacent hops.
+            # If repeated addrs are separated by other addrs, then discard the
+            # loop segment and discard the unprocessed remainder of the trace.
+            for n in list(filter(lambda n: n > seen_hop_num, path.keys())):
+               del path[n]
+
+            break
+
+         elif seen_hop_num == hop_num:
+            # Handle the case of multiple responses from the same address
+            # at the same hop.  All responses other than the first are
+            # redundant, so ignore them.
+            continue
+
+      seen[addr] = hop_num
+
+      # Note: Ignore (erroneous) TTL-exeeded responses from the destination.
+      # XXX:  We only accept echo-reply (icmp_type == 0), which assumes
+      #       we're sending echo-request probes, so this won't work for
+      #       UDP/TCP traceroute.
+      if addr == trace["dest_addr"] and hop["icmp_type"] == 0:
+         # We do an assignment to path[hop_num] and not .append() to discard
+         # all other addresses (if any) found so far at the same hop as the
+         # responding destination--we only want to keep the responding dest.
+         path[hop_num] = [(addr, True, annotations)]
+         break  # ignore all hops past the responding destination
+
+      path[hop_num].append( (addr, False, annotations) )
+
+   return sorted(path.items())
+
+
+#============================================================================
+
+## This doesn't output the source, and this only outputs the destination if
+## it responded.
+def extract_hop_addrs():
+   def fn(tf, trace):
+      for addr in trace["hop_addrs"]:
+         tf.write(addr)
+         tf.write("\n")
+
+   tf_name = extract_data("hop-addrs", fn)
+   c = " ".join(["sort -u -T", g_tmpdir, tf_name])
+   rcode = execute_command("hop-addrs", c)
+   os.unlink(tf_name)
+   return rcode
+
+
+#----------------------------------------------------------------------------
+
+## Output format:
+##
+##   <link> <count>
+##
+## where <link> is
+##
+##   A=B      for adjacent address A and B, and
+##   A-n-B    for addresses A and B separated by n nonresponding hops;
+##
+## and <count> is the number of traces where a given link appeared.
+##
+## If a trace has a responding destination, then the destination address
+## will appear prefixed with "D" in a link.
+def extract_ip_links():
+   def fn(tf, trace):
+      path = extract_ip_path(trace)
+
+      link_counts = collections.Counter()
+      count_ip_links(path, link_counts)
+
+      for link, count in link_counts.items():
+         tf.write(link)
+         tf.write(" ")
+         tf.write(str(count))
+         tf.write("\n")
+
+   tf_name = extract_data("ip-links", fn)
+   c = " ".join(["sort -k 1,1 -T", g_tmpdir, tf_name,
+                 f"| {g_scriptdir}/group-sum --kc"])
+   rcode = execute_command("ip-links", c)
+   os.unlink(tf_name)
+   return rcode
+
+
+def count_ip_links(path, link_counts):
+   prev_hop = prev_addrs = None
+   for hop, addrs in path:
+      if prev_hop is not None:
+         if hop == prev_hop + 1:
+            gap = "="
+         else:
+            gap = "-{}-".format(hop - prev_hop - 1)
+
+#         if g_debug: print("{!r} {} {!r}".format(list(prev_addrs), gap,
+#                                                 list(addrs)))
+         for src_addr in prev_addrs:
+            for dest_addr in addrs:
+               if src_addr != dest_addr:
+                  link = "{}{}{}".format(src_addr, gap, dest_addr)
+                  link_counts[link] += 1
+
+      prev_hop = hop
+      prev_addrs = addrs
+
+
+#----------------------------------------------------------------------------
+
+## Output format:
+##
+## {"count": 1, "gap": 0,
+##  "src": {"addr": "", "is_dest": true/false,
+##          "annotations": {"alias_set": {}, "asnum": {}, ... , "ixp": {}}},
+## "dest": {"addr": "", "is_dest": true/false,
+##          "annotations": {"alias_set": {}, "asnum": {}, ... , "ixp": {}}}}
+##
+## where
+##
+##  * the field 'gap' is zero if the 'src' and 'dest' addresses were found
+##    adjacent in the input trace, and N if the two addresses were separated
+##    by N nonresponding hops;
+##
+##  * if 'src' or 'dest' represents the responding destination of a trace,
+##    then the corresponding 'is_dest' will be true, and false otherwise;
+##    and
+##
+##  * the field 'annotations' provides all the annotations found for the
+##    corresponding hop in the input trace.
+def extract_ip_links_json():
+   def fn(tf, trace):
+      path = new_extract_ip_path(trace, json_format=True)
+      write_ip_links_json(tf, path)
+
+   tf_name = extract_data("ip-links", fn)
+   c = " ".join(["sort -T", g_tmpdir, tf_name,
+                 f"| uniq -c | {g_scriptdir}/group-sum --ck --rewrite-json"])
+   rcode = execute_command("ip-links", c)
+   os.unlink(tf_name)
+   return rcode
+
+
+def write_ip_links_json(tf, path):
+   prev_hop = prev_data = None
+   for hop, data in path:
+      if prev_hop is not None:
+         if hop == prev_hop + 1:
+            gap = 0
+         else:
+            gap = hop - prev_hop - 1
+
+         for src_data in prev_data:
+            for dest_data in data:
+               src_addr = src_data[0]
+               dest_addr = dest_data[0]
+               if src_addr != dest_addr and match_filter(src_data, dest_data):
+                  link = {"gap": gap, "src": link_endpoint(src_data),
+                          "dest": link_endpoint(dest_data)}
+                  tf.write(json.dumps(link))
+                  tf.write("\n")
+
+      prev_hop = hop
+      prev_data = data
+
+
+def link_endpoint(data):
+   addr, is_dest, annotations = data
+   return {"addr": addr , "is_dest": is_dest, "annotations": annotations}
+
+
+def match_filter(*data_values):
+   if g_filter is None:
+      return True
+
+   for data in data_values:
+      annotations = data[2]
+      asnum = annotations.get("asnum")
+      if asnum and asnum["value"] in g_filter:
+         return True
+
+   return False
+
+
+#----------------------------------------------------------------------------
+
+## Output format:
+##
+##   <path> <count>
+##
+## where <path> is a sequence of hops separated by "=" or "-n-".
+## Specifically, for hop addresses A and B, a <path> will have
+##
+##   A=B      for adjacent address A and B, and
+##   A-n-B    for addresses A and B separated by n nonresponding hops.
+##
+## If a trace has a responding destination, then the destination address
+## will appear prefixed with "D" in the path.  If a hop has more than one
+## address in a path, then all hop addresses are listed separated with commas
+## in the output.
+##
+## <count> is the number of traces with the given path.
+##
+## For example:
+##
+## 192.0.2.1=192.0.2.2=198.51.100.1,198.51.100.2=198.51.100.3=203.0.113.1-2-203.0.113.2=D203.0.113.3 1
+##
+## represents the following path
+##
+## 192.0.2.1
+## 192.0.2.2
+## 198.51.100.1,198.51.100.2 (two addresses at this hop)
+## 198.51.100.3
+## 203.0.113.1
+## *
+## *
+## 203.0.113.2
+## 203.0.113.3 (responding destination)
+def extract_ip_paths():
+   def fn(tf, trace):
+      path = extract_ip_path(trace)
+      path2 = create_condensed_path(path)
+      tf.write(path2)
+      tf.write(" 1\n")
+
+   tf_name = extract_data("ip-paths", fn)
+   c = " ".join(["sort -k 1,1 -T", g_tmpdir, tf_name,
+                 f"| {g_scriptdir}/group-sum --kc"])
+   rcode = execute_command("ip-paths", c)
+   os.unlink(tf_name)
+   return rcode
+
+
+def create_condensed_path(path):
+   segments = []
+
+   prev_hop = None
+   for hop, addrs in path:
+      if prev_hop is not None:
+         if hop == prev_hop + 1:
+            gap = "="
+         else:
+            gap = "-{}-".format(hop - prev_hop - 1)
+
+         segments.append(gap)
+
+      prev_hop = hop
+      segments.append(",".join(sorted(addrs)))
+
+   return "".join(segments)
+
+
+#----------------------------------------------------------------------------
+
+## Output format:
+##
+##   <vp=addr> <count> <min> <max> <avg> <stddev> <25th> <50th> <75th> <95th>
+##   <MONITOR>=192.0.2.1,6741,144.686,809.482,164.122,20.135,152.469,157.417,175.264,191.777
+##
+## where <count> is the number of RTT samples for the given <vp=addr>.
+##
+## NOTES:
+##
+##    * If <count> is 1, then we set <stddev> and all percentile values to
+##      0.0, since these computations require at least two values.
+##
+##    * Warning: statistics.quantiles doesn't work as expected when the number
+##      of samples is less than the argument n (the number of intervals).
+##
+##        >>> statistics.quantiles([1,2], n=4)
+##        [0.75, 1.5, 2.25]
+def extract_ip_rtts():
+   def fn(tf, trace):
+      vp_name = trace["vp_name"]
+      path = extract_ip_path_with_rtts(trace)
+
+      for _, addr_rtts in path:
+         for addr, rtt in addr_rtts:
+            tf.write(f"{vp_name}={addr}")
+            tf.write(" ")
+            tf.write(str(rtt))
+            tf.write("\n")
+
+   tf_name = extract_data("ip-rtts", fn)
+   c = " ".join(["sort -k 1,1 -T", g_tmpdir, tf_name,
+                 f"| {g_scriptdir}/rtt-stat"])
+   rcode = execute_command("ip-rtts", c)
+   os.unlink(tf_name)
+   return rcode
+
+
+# Returns [ (hop_num, { (hop_address, rtt) }) ], sorted by hop_num.
+def extract_ip_path_with_rtts(trace):
+   path = collections.defaultdict(set)  # hop_num => { (address, rtt) }
+   seen = {}  # address => hop_num; need for loop detection
+
+   for hop in trace.get("hops", []):
+      addr = hop["addr"]
+      hop_num = hop["probe_ttl"]
+      rtt = hop["rtt"]
+
+      seen_hop_num = seen.get(addr)
+      if seen_hop_num is not None and seen_hop_num < hop_num - 1:
+#         print("deleting hops {} to {}".format(seen_hop_num + 1, hop_num))
+         for n in list(filter(lambda n: n > seen_hop_num, path.keys())):
+#            print(n)
+            del path[n]
+
+         break  # only allow loops involving repeated addrs in adjacent hops
+
+      # Note: Ignore (erroneous) TTL-exeeded responses from the destination.
+      # XXX:  We only accept echo-reply (icmp_type == 0), which assumes
+      #       we're sending echo-request probes, so this won't work for
+      #       UDP/TCP traceroute.
+      if addr == trace["dest_addr"] and hop["icmp_type"] == 0:
+         if hop_num in path:
+            del path[hop_num] # discard addresses at the same hop as resp dest
+
+         path[hop_num].add(("D" + addr, rtt))
+         break
+
+      seen[addr] = hop_num
+      path[hop_num].add((addr, rtt))
+
+   return sorted(path.items())
+
+
+#----------------------------------------------------------------------------
+
+## Output format:
+##
+## Because peering links are IP links, the peering-links JSON output format
+## is a superset of the IP-links format and includes two additional keys,
+## 'type' and 'middle_hop'.
+##
+## {"count": N, "type": "direct_peering", "src": {}, "gap": 0, "dest": {}}
+##
+## {"count": N, "type": "missing_middle", "src": {}, "gap": N>0, "dest": {}}
+##
+## {"count": N, "type": "unidentified_middle", "gap": 0,
+##  "src": {}, "middle_hop": {}, "dest": {}}
+##
+## where
+##
+##  * 'direct_peering' is a peering link between adjacent hops;
+##
+##  * 'missing_middle' is a potential peering link between two hops separated
+##    by one or more non-responding hops;
+##
+##  * 'unidentified_middle' is a potential peering link between two hops
+##    separated by a single responding hop without an AS annotation (and
+##    thus no determination could be made);
+##
+##  * 'gap' is non-zero for 'missing_middle' and zero otherwise; and
+##
+##  * 'is_dest' in 'src', 'dest', and 'missing_midle' will always be false.
+def extract_peering_links_json():
+   def fn(tf, trace):
+      path = new_extract_ip_path(trace, json_format=True)
+      write_peering_links_json(tf, path)
+
+   tf_name = extract_data("ip-links", fn)
+   c = " ".join(["sort -T", g_tmpdir, tf_name,
+                 f"| uniq -c | {g_scriptdir}/group-sum --ck --rewrite-json"])
+   rcode = execute_command("peering-links", c)
+   os.unlink(tf_name)
+   return rcode
+
+
+def write_peering_links_json(tf, path):
+   path_len = len(path)
+   for i, (src_hop_num, src_hops) in enumerate(path[0:-1]):
+      dest_hop_num, dest_hops = path[i + 1]
+      gap = dest_hop_num - src_hop_num - 1
+
+      if g_debug:
+         print(file=sys.stderr)
+         print("src:", i, src_hop_num, src_hops, file=sys.stderr)
+         print("dest:", i+1, dest_hop_num, dest_hops, file=sys.stderr)
+         print("gap:", gap, file=sys.stderr)
+
+      for src_hop in src_hops:
+         src_hop_addr, src_is_dest, src_annotations = src_hop
+
+         if "asnum" not in src_annotations \
+            or src_is_dest: # src_is_dest can be true for first hop in trace
+            continue
+
+         src_as = src_annotations["asnum"]["value"]
+
+         middle_hops = []
+         for dest_hop in dest_hops:
+            dest_hop_addr, dest_is_dest, dest_annotations = dest_hop
+
+            # Don't try to infer a peering link if dest_is_dest is true
+            # because the IP link with a responding destination doesn't
+            # necessarily represent a physical link between two routers.
+            if dest_is_dest:
+               continue
+
+            if gap == 0:
+               if "asnum" in dest_annotations:
+                  dest_as = dest_annotations["asnum"]["value"]
+                  if src_as != dest_as:
+                     write_peering_link(tf, "direct_peering", src_hop, dest_hop)
+
+               else:
+                  middle_hops.append(dest_hop)
+
+            else: # gap > 0
+               # We don't allow a peering link between two AS-annotated hops
+               # separated by both a gap and a non-AS annotated hop.
+               if "asnum" not in dest_annotations:
+                  continue
+
+               dest_as = dest_annotations["asnum"]["value"]
+               if src_as != dest_as:
+                  write_peering_link(tf, "missing_middle", src_hop, dest_hop,
+                                     gap=gap)
+
+         # Handle non-AS annotated hops in the original dest_hops.
+         # These may end up as the middle hops of "unidentified_middle"
+         # peering links.
+         if len(middle_hops) > 0 and i + 2 <= path_len - 1:
+            dest_hop_num, dest_hops = path[i + 2]
+
+            if g_debug:
+               print("+dest:", i+2, dest_hop_num, dest_hops, file=sys.stderr)
+
+            if dest_hop_num == src_hop_num + 2:
+               for dest_hop in dest_hops:
+                  dest_hop_addr, dest_is_dest, dest_annotations = dest_hop
+                  if dest_is_dest or "asnum" not in dest_annotations:
+                     continue
+
+                  dest_as = dest_annotations["asnum"]["value"]
+                  if src_as != dest_as:
+                     for middle_hop in middle_hops:
+                        annotations = middle_hop[2]
+                        write_peering_link(tf, "unidentified_middle",
+                                           src_hop, dest_hop,
+                                           middle_data=middle_hop)
+
+
+def write_peering_link(tf, link_type, src_data, dest_data, middle_data=None,
+                       gap=0):
+   if g_debug:
+      print("write_peering_link:", link_type, file=sys.stderr)
+
+   if not match_filter(src_data, dest_data):
+      return
+
+   # We're setting dict keys in the order we want preserved.
+   link = {"type": link_type, "src": link_endpoint(src_data)}
+
+   if link_type == "direct_peering":
+      link["gap"] = 0  # be consistent with the ip-links format
+
+   elif link_type == "missing_middle":
+      link["gap"] = gap
+
+   elif link_type == "unidentified_middle":
+      link["gap"] = 0  # be consistent with the ip-links format
+      link["middle_hop"] = link_endpoint(middle_data)
+
+   else: assert False
+
+   link["dest"] = link_endpoint(dest_data)
+
+   tf.write(json.dumps(link))
+   tf.write("\n")
+
+
+#----------------------------------------------------------------------------
+
+## The input file should be the IP links generated by extract_ip_links_json(),
+## which this function postprocesses into a router graph.
+##
+## ..........................................................................
+## Output format:
+##
+## {"type": "router", "router_id": "X1", "annotations": {}}
+##
+## {"count": 1,
+##  "type": "router_link", "src": "X1", "dest": "X2"}
+##
+## where
+##
+##  * the 'src' and 'dest' fields specify 'router_id' values, and
+##
+##  * 'annotations' provides all the annotations, including alias_set,
+##    found for the corresponding hop in the input trace.
+def extract_router_graph_json():
+   seen_router = set()  # { router_id }
+   outpath = f"{g_outdir}/{g_task_id}_{g_step_index}.out"
+   tf = tempfile.NamedTemporaryFile(mode="w", prefix=("router-graph-"),
+                                    dir=g_tmpdir, delete=False)
+   with open(g_file, "r") as fin, open(outpath, "w") as fout:
+      for line in fin:
+         ip_link = json.loads(line)
+         if ip_link["gap"] > 0 \
+            or not match_filter(ip_link["src"], ip_link["dest"]):
+            continue
+
+         router_link = {"type": "router_link", "src": None, "dest": None}
+         for key in ["src", "dest"]:
+            router_id = get_router_id(ip_link[key])
+            router_link[key] = router_id
+            if router_id not in seen_router:
+               seen_router.add(router_id)
+               router = {"type": "router", "router_id": router_id,
+                         "annotations": ip_link[key]["annotations"]}
+               fout.write(json.dumps(router))
+               fout.write("\n")
+
+         tf.write(str(ip_link["count"]))
+         tf.write(" ")
+         tf.write(json.dumps(router_link))
+         tf.write("\n")
+
+   tf.close()
+
+   c = " ".join(["sort -k 2,2 -T", g_tmpdir, tf.name,
+                 f"| {g_scriptdir}/group-sum --ck --rewrite-json",
+                 ">>", outpath])
+   if g_debug:
+      print(c, file=sys.stderr)
+
+   result = subprocess.run(c, shell=True)
+   os.unlink(tf.name)
+   return result.returncode
+
+
+def get_router_id(link_endpoint):
+   if "alias_set" in link_endpoint["annotations"]:
+      return link_endpoint["annotations"]["alias_set"]["id"]
+   else:
+      return link_endpoint["addr"]
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+if args["hop-addrs"]:
+   rcode = extract_hop_addrs()
+
+elif args["ip-links"]:
+   if g_print_format is None or g_print_format == "text":
+      rcode = extract_ip_links()
+
+   elif g_print_format == "json":
+      rcode = extract_ip_links_json()
+
+elif args["ip-paths"]:
+   rcode = extract_ip_paths()
+
+elif args["ip-rtts"]:
+   rcode = extract_ip_rtts()
+
+elif args["peering-links"]:
+   rcode = extract_peering_links_json()
+
+elif args["router-graph"]:
+   rcode = extract_router_graph_json()
+
+else: assert False
+
+sys.exit(rcode)

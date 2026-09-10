@@ -1,0 +1,54 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Admin - FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    td.label {
+      font-style: bold;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <%= erb :_navigation_bar_admin_top %>
+
+  <h1>Account Created</h1>
+
+  <p>Awaiting user confirmation for
+    <table>
+      <tr><td class='label'>Username:</td>
+	  <td><%= @user_spec["username"] %></td></tr>
+
+      <tr><td class='label'>Features:</td>
+	  <td><%= @user_spec["features"] %></td></tr>
+
+      <tr><td class='label'>Full Name:</td>
+	  <td><%= @user_spec["full_name"] %></td></tr>
+
+      <tr><td class='label'>Organization:</td>
+	  <td><%= @user_spec["organization"] %></td></tr>
+
+      <tr><td class='label'>Notes:</td>
+	  <td><%= @user_spec["notes"] %></td></tr>
+    </table>
+  </p>
+
+
+  <div style="margin: 10px 20px 20px 20px; padding: 15px; border-style: solid; border-color: green;">
+    Please go to the following URL to activate your account:
+
+    <blockquote>
+      <tt>&lt;PUBLIC_BASE_URL&gt;/confirm?request_id=<%= @request_id %></tt>
+    </blockquote>
+
+    You will receive a password which you can then use to log in to FANTAIL.
+  </div>
+
+  <%= erb :_navigation_bar_admin_bottom %>
+  <%= erb :_footer %>
+</body>
+</html>

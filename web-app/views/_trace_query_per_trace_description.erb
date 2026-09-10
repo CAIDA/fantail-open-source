@@ -1,0 +1,5 @@
+
+    <span class='descr_method'>Traceroute</span>
+    from <%= @trace["vp_name"] %> to
+    <span class='descr_destination'><%= escape_html(@trace["dest_addr"]) %></span>
+    on <span class='descr_source'><%= Time.at(@trace["timestamp"]).gmtime() %></span>

@@ -1,0 +1,48 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <% @elapsed = Time.now.to_i - @task[:timestamp] %>
+  <% @delay = (@elapsed < 120 ? 5 : 15) %>
+  <meta http-equiv="refresh" content="<%= @delay %>">
+  <title>View Query</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/description.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    div.message {
+      width: 400px;
+      margin-left: 20px;
+      padding: 15px;
+      border-style: solid;
+      border-color: #AAAAAA;
+    }
+
+    span.message {
+      font-weight: bold;
+      font-style: italic;
+    }
+
+    span.elapsed {
+      margin-left: 30px;
+    }
+  </style>
+</head>
+<body>
+  <%= erb :_navigation_bar_top %>
+
+  <h1>Query Results</h1>
+
+  <%= styled_flash %>
+
+  <%= erb :_waiting_for_query_results_message %>
+
+  <hr/>
+
+  <p class='date'>It is currently <%= Time.now.gmtime.to_s %></p>
+
+  <%= erb :_navigation_bar_bottom %>
+  <%= erb :_footer %>
+</body>
+</html>

@@ -1,0 +1,10 @@
+#!/bin/sh
+
+SERVER=${1:?need SERVER}
+YEAR=${2:?need YEAR}
+FILELIST=${3:?need FILELIST}
+MONLIST=${4:?need MONLIST}
+
+cat $MONLIST | ./do-create-indexes $SERVER $YEAR
+cat $MONLIST | ./do-refresh-interval off $SERVER $YEAR
+cat $MONLIST | time ./do-import-warts2json $SERVER $YEAR $FILELIST

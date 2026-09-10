@@ -1,0 +1,11 @@
+  <form method='POST' action='<%= @base_route %>'>
+  <% URI.decode_www_form(@task[:form_vars]).each do |key, value| %>
+  <input type='hidden' name='<%= key %>' value='<%= value %>'>
+  <% end %>
+  <input type='submit' value='Re-execute same query'>
+  </form>
+
+  <p>
+  <a href="<%= @base_route + "?" + @task[:form_vars] %>">Modify query parameters and execute a new query.</a>
+  </p>
+

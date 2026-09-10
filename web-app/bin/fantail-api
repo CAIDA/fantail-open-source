@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+__author__ = "<AUTHOR_NAME>"
+__email__ = "<AUTHOR_EMAIL>"
+# This software is Copyright © 2022 The Regents of the University of
+# California. All Rights Reserved. Permission to copy, modify, and
+# distribute this software and its documentation for educational, research
+# and non-profit purposes, without fee, and without a written agreement is
+# hereby granted, provided that the above copyright notice, this paragraph
+# and the following three paragraphs appear in all copies. Permission to
+# make commercial use of this software may be obtained by contacting:
+#
+# Office of Innovation and Commercialization
+#
+# 9500 Gilman Drive, Mail Code 0910
+#
+# University of California
+#
+# La Jolla, CA 92093-0910
+#
+# (858) 534-5815
+#
+# <LEGAL_CONTACT_EMAIL>
+#
+# This software program and documentation are copyrighted by The Regents of
+# the University of California. The software program and documentation are
+# supplied “as is”, without any accompanying services from The Regents. The
+# Regents does not warrant that the operation of the program will be
+# uninterrupted or error-free. The end-user understands that the program
+# was developed for research purposes and is advised not to rely
+# exclusively on the program for any reason.
+#
+# IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
+# DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+# INCLUDING LOST PR OFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
+# DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF
+# THE POSSIBILITY OF SUCH DAMAGE. THE UNIVERSITY OF CALIFORNIA SPECIFICALLY
+# DISCLAIMS ANY WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+# WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE. THE
+# SOFTWARE PROVIDED HEREUNDER IS ON AN “AS IS” BASIS, AND THE UNIVERSITY OF
+# CALIFORNIA HAS NO OBLIGATIONS TO PROVIDE MAINTENANCE, SUPPORT, UPDATES,
+# ENHANCEMENTS, OR MODIFICATIONS.
+# encoding=utf-8
+
+
+#############################################################################
+## Convenience tool for exploring/testing the FANTAIL web API.
+##
+#############################################################################
+
+"""
+Usage:
+  fantail-api [options] (addr | dest | neigh) TARGET ...
+  fantail-api [options] recipe NAME TARGET [KEY_VALUE ...]
+  fantail-api [options] status RESULT_ID
+  fantail-api [options] get RESULT_ID
+  fantail-api [options] select-vp
+  fantail-api codes
+  fantail-api (-h | --help)
+  fantail-api --version
+
+Options:
+  -C --continent LIST  Comma-separated list of continent codes.
+  -U --country LIST  Comma-separated list of country codes.
+  -O --orgtype LIST  Comma-separated list of organization types.
+  -t TIMERANGE  Time range to search.
+  --pathlen LENRANGE  IP path length range to search.
+  --destrtt RTTRANGE  Destination RTT (ms) range to search.
+  --status REASON  Only match traces with the given status.
+  --transform NAME  Data transformation on matching traces.
+  --annotate NAMES  Annotations on matching traces.
+  -l NUM        Limit number of traces retrieved and printed [default: 1000].
+  -J            Output in JSON where available.
+  --out PATH    Path for results for 'get'.
+  --key STR     API key.
+  --url URL     API base URL [default: <API_BASE_URL>].
+  --timeout NUM  HTTP request timeout (secs) [default: 120].
+  -V            Verbose output.
+  -h --help     Show this screen.
+  --version     Show version.
+
+Specifying -t TIMERANGE:
+  DATE          # time == DATE
+  DATE,         # time >= DATE
+  DATE1,DATE2   # DATE1 <= time < DATE2
+  ,DATE         # time < DATE
+
+  Examples:
+
+  1430443968
+  1430443968,
+  1430443968,1430443969
+  2015
+  2015-01
+  2015-01-02
+  "2015-01-02 03:04:05"   # must specify all or none of HH:MM:SS
+  ,2015-01
+  2015-01-02,1430443968
+
+Specifying --pathlen LENRANGE:
+  NUM          # pathlen == NUM
+  NUM,         # pathlen >= NUM
+  NUM1,NUM2    # NUM1 <= pathlen <= NUM2
+  ,NUM2        # pathlen <= NUM
+
+Status: completed, loop, gaplimit, unreach
+
+  completed = reached destination
+  loop = stopped on loop
+  gaplimit = stopped on gap limit
+  unreach = stopped on ICMP destination unreachable
+
+Data transformations: hop-addrs, ip-links, ip-paths, ip-rtts, ...
+
+  hop-addrs = extract unique IP addresses (including the destination if
+              it responded)
+  ip-links = extract unique IP links (direct and indirect)
+  ip-paths = extract unique IP paths
+  ip-rtts = calculate min, max, avg, stddev, and percentiles (25th, 50th,
+            75th, and 95th) of RTTs for each IP hop/destination per monitor
+  peering-links = extract unique AS peering links (direct and indirect)
+  router-graph = generate a router-level graph using alias resolution data
+
+Annotations: comma-separated list of aliases, ases, hostnames, or ixps
+
+  aliases = ITDK aliases (MIDAR)
+  ases = ITDK bdrmapIT
+  hostnames = IPv4 Routed /24 DNS Names Dataset
+  ixps = CAIDA Internet eXchange Points (IXPs) Dataset
+"""
+
+import json
+import math
+import os
+import re
+import sys
+import time
+
+import requests
+
+from fantail_utilx import *
+
+from docopt import docopt
+args = docopt(__doc__, version='0.1')
+
+g_json = args["-J"]
+g_verbose = args["-V"]
+
+if args["codes"]:
+   print("orgtypes:")
+   for v in sorted(orgtypes):
+      print(f"\t{v}")
+
+   print();
+   print("continents:")
+   for code, name in continent_names.items():
+      print(f"\t{code} = {name}")
+
+   print();
+   print("countries:")
+   for code, name in country_names.items():
+      print(f"\t{code} = {name}")
+
+   sys.exit(0)
+
+g_continent = []
+if args["--continent"]:
+   for code in args["--continent"].split(","):
+      code = code.lower()
+      if re.fullmatch(r'[a-z]{2}', code) and code in continent_names:
+         if g_verbose:
+            print(code, "=", continent_names[code], file=sys.stderr)
+         g_continent.append(code)
+      else:
+         print(f"ERROR: invalid --continent value '{code}'", file=sys.stderr)
+         sys.exit(1)   
+
+g_country = []
+if args["--country"]:
+   for code in args["--country"].split(","):
+      code = code.lower()
+      if re.fullmatch(r'[a-z]{2}', code) and code in country_names:
+         if g_verbose:
+            print(code, "=", country_names[code], file=sys.stderr)
+         g_country.append(code)
+      else:
+         print(f"ERROR: invalid --country value '{code}'", file=sys.stderr)
+         sys.exit(1)   
+
+g_orgtype = []
+if args["--orgtype"]:
+   for value in args["--orgtype"].split(","):
+      if value in orgtypes:
+         g_orgtype.append(value)
+      else:
+         print(f"ERROR: invalid --orgtype value '{value}'", file=sys.stderr)
+         sys.exit(1)   
+
+#---------------------------------------------------------------------------
+
+g_base_url = args["--url"]
+
+g_api_key = args["--key"] or os.environ.get("FANTAIL_API_KEY")
+if not g_api_key:
+   print("ERROR: missing --key or $FANTAIL_API_KEY", file=sys.stderr)
+   sys.exit(1)
+
+#----------------------------------------------------------------------------
+
+try:
+   g_limit = int(args["-l"])
+   if g_limit < 0: raise RuntimeError
+except:
+   print("ERROR: invalid -l argument; must be an integer >= 0", file=sys.stderr)
+   sys.exit(1)
+
+
+#----------------------------------------------------------------------------
+
+try:
+   g_timeout = int(args["--timeout"])
+   if g_timeout <= 0: raise RuntimeError
+except:
+   print("ERROR: --timeout argument must be a number > 0", file=sys.stderr)
+   sys.exit(1)
+
+#----------------------------------------------------------------------------
+
+if args["-t"]:
+   try:
+      g_timestamp = parse_time_range(args["-t"])
+   except ParseError as e:
+      print(f"ERROR: invalid -t argument: {e}", file=sys.stderr)
+      sys.exit(1)
+
+else:
+   g_timestamp = [None, None]
+
+#----------------------------------------------------------------------------
+
+if args["--pathlen"]:
+   try:
+      g_pathlen = parse_num_range(args["--pathlen"], int)
+   except ParseError as e:
+      print(f"ERROR: invalid --pathlen argument: {e} ", file=sys.stderr)
+      sys.exit(1)
+
+else:
+   g_pathlen = [None, None]
+
+#----------------------------------------------------------------------------
+
+if args["--destrtt"]:
+   try:
+      g_destrtt = parse_num_range(args["--destrtt"], float)
+   except ParseError as e:
+      print(f"ERROR: invalid --destrtt argument: {e} ", file=sys.stderr)
+      sys.exit(1)
+
+   # XXX hack until proper support for floating values is implemented in server
+   if g_destrtt[0] is not None:
+      g_destrtt[0] = math.floor(g_destrtt[0])
+
+   if g_destrtt[1] is not None:
+      g_destrtt[1] = math.ceil(g_destrtt[1])
+else:
+   g_destrtt = [None, None]
+
+#----------------------------------------------------------------------------
+
+status_re = re.compile(r'^[_a-zA-Z0-9]+$')
+
+if args["--status"]:
+   m = status_re.match(args["--status"])
+   if m is None:
+      print("ERROR: --status argument must be an identifier", file=sys.stderr)
+      sys.exit(1)
+
+#----------------------------------------------------------------------------
+
+if args["--transform"]:
+   if args["--transform"] not in ["hop-addrs", "ip-links", "ip-paths",
+                                  "ip-rtts", "peering-links", "router-graph"]:
+      print("ERROR: unsupported --transform value", file=sys.stderr)
+      sys.exit(1)
+
+
+#----------------------------------------------------------------------------
+
+if args["--annotate"]:
+   for annotate in args["--annotate"].split(","):
+      if annotate not in ["aliases", "ases", "hostnames", "ixps"]:
+         print(f"ERROR: unsupported --annotate value '{annotate}'",
+               file=sys.stderr)
+         sys.exit(1)
+
+
+#----------------------------------------------------------------------------
+
+target_count = len(args["TARGET"])
+
+if args["addr"] or args["dest"]:
+   if target_count != 1:
+      print("ERROR: need exactly one target group for "\
+            "'addr' or 'dest' command", file=sys.stderr)
+      sys.exit(1)
+
+elif args["neigh"]:
+   if target_count < 2:
+      print("ERROR: need two or more target groups for "\
+            "'neigh' command", file=sys.stderr)
+      sys.exit(1)
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+name_re = re.compile(r'^[_a-zA-Z][-_a-zA-Z0-9]*$')
+key_value_re = re.compile(r'^([_a-zA-Z][_a-zA-Z0-9]*)=(.+)$')
+
+params = {'key': g_api_key}
+
+if args["get"]:
+   params['id'] = args["RESULT_ID"]
+   r = requests.get(g_base_url + "/get", params=params, timeout=g_timeout,
+                    stream=True)
+
+elif args["status"]:
+   params['id'] = args["RESULT_ID"]
+   r = requests.get(g_base_url + "/status", params=params, timeout=g_timeout)
+
+elif args["select-vp"]:
+   params['continent[]'] = g_continent
+   params['country[]'] = g_country
+   params['orgtype[]'] = g_orgtype
+   r = requests.get(g_base_url + "/select-vp", params=params, timeout=g_timeout)
+
+elif args["recipe"]:
+   if not name_re.match(args["NAME"]):
+      print("ERROR: invalid recipe name", file=sys.stderr)
+      sys.exit(1)
+
+   params['name'] = args["NAME"]
+   params['target'] = args["TARGET"]
+
+   for key_value in args["KEY_VALUE"]:
+      m = key_value_re.match(key_value)
+      if not m:
+         print(f"ERROR: invalid key-value parameter '{key_value}'",
+               file=sys.stderr)
+         sys.exit(1)
+
+      key, value = m.groups()
+      params["opt_" + key] = value
+
+   params['continent[]'] = g_continent
+   params['country[]'] = g_country
+   params['orgtype[]'] = g_orgtype
+
+   start_date, end_date = g_timestamp
+   if start_date:
+      params['start_date'] = start_date
+   if end_date:
+      params['end_date'] = end_date
+
+   r = requests.post(g_base_url + "/recipe", params=params, timeout=g_timeout)
+
+else:
+   start_date, end_date = g_timestamp
+   pathlen_ge, pathlen_le = g_pathlen
+   destrtt_ge, destrtt_le = g_destrtt
+
+   for k in ['addr', 'dest', 'neigh']:
+      if args[k]:
+         params['method'] = k
+         break
+
+   params['target'] = args["TARGET"][0]
+
+   if len(args["TARGET"]) > 1:
+      params['target2'] = args["TARGET"][1]
+
+   params['continent[]'] = g_continent
+   params['country[]'] = g_country
+   params['orgtype[]'] = g_orgtype
+   params['limit'] = g_limit
+
+   if start_date:
+      params['start_date'] = start_date
+
+   if end_date:
+      params['end_date'] = end_date
+
+   if pathlen_ge:
+      params['pathlen_ge'] = pathlen_ge
+
+   if pathlen_le:
+      params['pathlen_le'] = pathlen_le
+
+   if destrtt_ge:
+      params['destrtt_ge'] = destrtt_ge
+
+   if destrtt_le:
+      params['destrtt_le'] = destrtt_le
+
+   if args["--status"]:
+      params['status'] = (args["--status"]).upper()
+
+   if args["--transform"]:
+      params['transform'] = args["--transform"]
+
+   if args["--annotate"]:
+      params['annotate'] = args["--annotate"]
+
+   r = requests.post(g_base_url + "/query", params=params, timeout=g_timeout)
+
+
+if g_verbose:
+   print("URL:", r.url, file=sys.stderr)
+   print("HTTP response code:", r.status_code, file=sys.stderr)
+
+if args["get"]:
+   out_path = args["--out"] or (f"fantail-{args['RESULT_ID']}.out")
+   with open(out_path, 'wb') as fd:
+      for chunk in r.iter_content(chunk_size=16384):
+         fd.write(chunk)
+
+   exit(0)
+
+if g_verbose:
+   print("HTTP response body:", r.text, file=sys.stderr)
+   print(file=sys.stderr)
+
+result = r.json()
+
+if result["result"] == "error":
+   print("request error:", result["message"])
+   sys.exit(1)
+
+if args["status"]:
+
+   print("status:", result["status"])
+
+   task_spec = json.loads(result.get("task_spec", ""))
+   print(json.dumps(task_spec, sort_keys=True, indent=4))
+
+   created = time.ctime(result["created"])
+   print("submission date:", created)
+
+   if result["status"] == "queued":
+      pass
+
+   elif result["status"] == "inprogress":
+      updated = time.ctime(result["updated"])
+      print("update date:", updated)
+
+   elif result["status"] == "finished":
+      completed = time.ctime(result["ended"])
+      print("completion date:", completed)
+
+   elif result["status"] == "error":
+      print("message:", result["message"])
+
+   else:
+      print("ERROR: invalid status", result["status"], file=sys.stderr)
+
+elif args["select-vp"]:
+   if g_json:
+      output = {"vp_count": result["vp_count"], "matches": result["matches"]}
+      print(json.dumps(output))
+
+   else:
+      print(result["vp_count"], "matching VPs")
+
+      for criteria, count in result["matches"].items():
+         name = continent_names.get(criteria, country_names.get(criteria))
+         expansion = "" if name is None else f" = {name}"
+         print(f"{count} in {criteria}{expansion}")
+
+else:
+   print("result ID:", result["result_id"])

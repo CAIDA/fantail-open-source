@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## Expands an ASnum argument to bdrmapIT addresses according to asnums.db.
+##
+#############################################################################
+
+"""Usage:
+  expand-asnum [options] TARGETS
+  expand-asnum (-h | --help)
+  expand-asnum --version
+
+Options:
+  -t TIMERANGE  Time range of associated search.
+  --count       Print count of output lines to stderr.
+  --dbdir PATH   Directory with annotation databases [default: .].
+  --begin-date DATE  Earliest date of imported dataset [default: 2016-01-01].
+  --debug       Print additional debugging information.
+  -h --help     Show this screen.
+  --version     Show version.
+
+Specifying TARGETS:
+  TARGETS should be a comma-separated list of AS names specified as
+  "as" followed by digits; e.g., "as701,as1909".
+  Non-asnum values are printed without change.
+
+Specifying -t TIMERANGE:
+  DATE          # time == DATE
+  DATE,         # time >= DATE
+  DATE1,DATE2   # DATE1 <= time < DATE2
+  ,DATE         # time < DATE
+
+  Examples:
+
+  1430443968
+  1430443968,
+  1430443968,1430443969
+  2015
+  2015-01
+  2015-01-02
+  "2015-01-02 03:04:05"   # must specify all or none of HH:MM:SS
+  ,2015-01
+  2015-01-02,1430443968
+  2015-01-02,3w2d15h10s  # end = start + 3 weeks + 2 days + 15 hours + 10s
+"""
+
+import calendar
+import re
+import socket
+import sqlite3
+import struct
+import sys
+import time
+
+from docopt import docopt
+
+args = docopt(__doc__, version='0.1')
+
+g_dbdir = args["--dbdir"]
+g_debug = args["--debug"]
+
+#---------------------------------------------------------------------------
+
+def print_addresses(conn, dataset_id, asnum):
+   count = 0
+   cursor = conn.cursor()
+   for row in cursor.execute("""SELECT address FROM ASNums
+                                WHERE dataset_id=? AND asnum=?""",
+                             (dataset_id, asnum)):
+      address = ipaddr_to_string(row[0])
+      print(address)
+      count += 1
+
+   return count
+
+
+def ipaddr_to_string(n):
+   return socket.inet_ntoa(struct.pack("!L", n))
+
+
+def find_closest_dataset(conn, timestamp):
+   row_before = None
+   for row in conn.execute("""SELECT * FROM Datasets
+                              WHERE datetime < ?
+                              ORDER BY datetime DESC LIMIT 1""",
+                           (timestamp,)):
+      row_before = row
+
+   row_after = None
+   for row in conn.execute("""SELECT * FROM Datasets
+                              WHERE datetime >= ?
+                              ORDER BY datetime LIMIT 1""",
+                           (timestamp,)):
+      row_after = row
+
+   if g_debug:
+      print(f"row_before={row_before}", file=sys.stderr)
+      print(f"row_after={row_after}", file=sys.stderr)
+
+   if row_before is not None and row_after is not None:
+      if abs(timestamp - row_before[2]) < abs(timestamp - row_after[2]):
+         return row_before
+      else:
+         return row_after
+   elif row_before is not None:
+      return row_before
+   elif row_after is not None:
+      return row_after
+   else:
+      return None
+
+
+#===========================================================================
+# Specifying -t TIMERANGE:
+#   DATE          # time == DATE
+#   DATE,         # time >= DATE
+#   DATE1,DATE2   # DATE1 <= time < DATE2
+#   ,DATE         # time < DATE
+#
+#   Examples:
+#
+#   1430443968
+#   1430443968,
+#   1430443968,1430443969
+#   2015
+#   2015-01
+#   2015-01-02
+#   "2015-01-02 03:04:05"   # must specify all or none of HH:MM:SS
+#   ,2015-01
+#   2015-01-02,1430443968
+#   2015-01-02,3w2d15h10s  # end = start + 3 weeks + 2 days + 15 hours + 10s
+
+class ParseError(Exception):
+   pass
+
+def parse_time_range(arg):
+   start_time, end_time = parse_time_range_raw(arg)
+   if start_time is not None and end_time is not None:
+      if start_time == end_time:
+         raise ParseError("start time must not equal end time "\
+                          "(end time is taken exclusively)")
+      elif start_time > end_time:
+         raise ParseError("start time must be earlier than end time")
+
+      return [start_time, end_time - 1]  # make end_time inclusive
+   else:
+      return [start_time, end_time]
+
+
+def parse_time_range_raw(arg):
+   time_range = [s.strip() for s in arg.split(",")]
+   if len(time_range) == 1:
+      s = time_range[0]
+      if s == "": raise ParseError("expected 1 or 2 dates/times")
+
+      timestamp = parse_time_duration(s)
+      if timestamp is not None:
+         raise ParseError("can't specify a time duration by itself; "\
+                          "missing a start date/time")
+
+      timestamp = parse_date_time(s)
+      if timestamp is None: raise ParseError("malformed date/time")
+
+      # Shorthand: -t ts => -t ts,1s
+      return (timestamp, timestamp + 1)
+   elif len(time_range) == 2:
+      s1, s2 = time_range
+
+      if s1 == "": start_time = None
+      else:
+         start_time = parse_date_time(s1)
+         if start_time is None: raise ParseError("malformed start date/time")
+
+      end_is_duration = False
+      if s2 == "": end_time = None
+      else:
+         end_time = parse_time_duration(s2)
+         if end_time is not None:
+            end_is_duration = True
+         else:
+            end_time = parse_date_time(s2)
+            if end_time is None:
+               raise ParseError("malformed end date/time/duration")
+
+      if start_time is not None:
+         if end_time is None:
+            return (start_time, None)
+         elif end_is_duration:
+            return (start_time, start_time + end_time)
+         else:
+            return (start_time, end_time)
+      elif end_time is not None:
+         if end_is_duration:
+            raise ParseError("can't specify a time duration by itself; "\
+                             "missing a start date/time")
+         else:
+            return (None, end_time)
+      else: # start_time == None and end_time == None
+         raise ParseError("expected 1 or 2 dates/times")
+   else:
+      raise ParseError("too many values; expected 1 or 2 dates/times")
+
+
+def parse_date_time(s):
+   # Check for a timestamp-looking string.
+   # timestamp 100,000,000 => 1973-03-03; timestamp 1,000,000,000 => 2001-09-08
+   m = re.search(r'^\d{9,}', s)
+   if m: return int(s)
+      
+   m = re.search(r'^(\d\d\d\d)(?:-(\d\d)(?:-(\d\d)(?:\s+(\d\d:\d\d:\d\d))?)?)?$', s)
+   if m:
+      year, month, day, hhmmss = m.groups()
+      year = int(year)
+      month = int(month) if month else 1
+      day = int(day) if day else 1
+      if hhmmss: hh, mm, ss = [int(n) for n in hhmmss.split(":")]
+      else:      hh, mm, ss = 0, 0, 0
+
+      tm = (year, month, day, hh, mm, ss, 0, 0, 0)
+      try:
+         return calendar.timegm(tm)
+      except:
+         pass
+
+   return None
+
+
+def parse_time_duration(s):
+   m = re.search(r'^(-)?((?:\s*\d+[wdhms])+)$', s)
+   if m:
+      t = 0
+      for n, unit in re.findall(r'(\d+)([wdhms])', m.group(2)):
+         k = {'w': 3600*24*7, 'd': 3600*24, 'h': 3600, 'm': 60, 's': 1}[unit]
+         t += k * int(n)
+
+      if m.group(1): t = -t
+      return t
+
+   return None
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+if args["-t"]:
+   try:
+      time_range = parse_time_range(args["-t"])
+   except ParseError as e:
+      print(f"ERROR: invalid -t argument: {e}", file=sys.stderr)
+      sys.exit(1)
+
+else:
+   time_range = [None, None]
+
+if time_range[0] is None:
+   time_range[0] = parse_date_time(args["--begin-date"])
+
+if time_range[1] is None:
+   time_range[1] = int(time.time())
+
+
+#---------------------------------------------------------------------------
+
+path = g_dbdir + "/asnums.db"
+db_uri = "file:{}?mode=ro".format(path)  # open in read-only mode
+conn = sqlite3.connect(db_uri, uri=True)
+
+timestamp = int((time_range[0] + time_range[1]) / 2)
+dataset = find_closest_dataset(conn, timestamp)
+if dataset is None:
+   print("ERROR: No matching datasets found.", file=sys.stderr)
+   sys.exit(1)
+
+dataset_id = dataset[0]
+
+count = 0
+for target in args["TARGETS"].split(","):
+   if target[0:2] == "as":
+      asnum = target[2:]
+      count += print_addresses(conn, dataset_id, asnum)
+
+   else:
+      print(target)
+      count += 1
+
+if args["--count"]:
+   print(count, file=sys.stderr)

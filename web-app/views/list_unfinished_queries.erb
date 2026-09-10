@@ -1,0 +1,90 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>List Unfinished Queries - Henya</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    table.measurement_list {
+      white-space: nowrap;
+      border-top: hidden;
+      border-left: hidden;
+      border-right: hidden;
+      border-collapse:collapse;
+      margin: 20px;
+    }
+
+    table.measurement_list td {
+      text-align: center;
+      padding: 5px 10px 5px 10px;
+      border-top: 2px solid #DDD3FF; /* 9081c6; */
+      border-bottom: 2px solid #DDD3FF; /* 9081c6; */
+      border-left: 2px solid #DDD3FF; /* 9081c6; */
+      border-right: 2px solid #DDD3FF; /* 9081c6; */
+    }
+
+    table.measurement_list td.status {
+      white-space: normal;
+      width: 20em;
+    }
+
+    table.measurement_list td.error {
+      color: red;
+      font-weight:bold;
+      white-space: normal;
+      width: 40em;
+    }
+
+    tr.odd td {
+      background-color: #F5F5F5;
+    }
+
+    tr.even td {
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <%= erb :_navigation_bar_top %>
+
+  <h1>Unfinished Queries</h1>
+
+  <%= styled_flash %>
+
+  <% if @rows.empty? %>
+  <p><b>No unfinished queries.</b></p>
+  <% else %>
+  <table class="measurement_list">
+  <tr>
+    <th>Date&#8595; (UTC)</th>
+    <th>Query</th>
+    <th>Status</th>
+  </tr>
+  <%   @rows.each_with_index do |row,index| %>
+  <%     @row = row %>
+  <%     @row_class = (index % 2 == 0 ? "even" : "odd") %>
+  <%     start_time = Time.at(row[:start_ts]).gmtime %>
+  <%     @row_date = start_time.strftime("%a %b %d, %Y %H:%M:%S") %>
+  <%     @definition = YAML.unsafe_load(row[:definition]) %>
+  <%     if @row[:type] == "trace" || @row[:type] == "spark" %>
+  <%=       erb :_trace_completed_listing %>
+  <%     else %>
+  <tr class="<%= @row_class %>">
+    <td><%= @row_date %></td>
+    <td class="error">
+      INTERNAL ERROR: bad query type <%= escape_html(@row[:type].inspect) %> for result_id <%= @row[:result_id] %>
+    </td>
+    <td class="status"><%= escape_html(@row[:status]) %></td>
+  </tr>
+
+  <%     end %>
+  <%   end %>
+  <% end %>
+  </table>
+
+  <%= erb :_navigation_bar_bottom %>
+  <%= erb :_footer %>
+</body>
+</html>

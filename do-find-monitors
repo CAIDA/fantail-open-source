@@ -1,0 +1,12 @@
+#!/bin/sh
+
+YEAR=${1:?need YEAR}
+
+while read F; do
+    B=`basename $F`
+    case $B in
+	daily.*) MONITOR=`echo $B | cut -d. -f 6`;;
+	*) MONITOR=`echo $B | cut -d. -f 1`;;
+    esac
+    echo $MONITOR
+done | sort | uniq >monitors-$YEAR

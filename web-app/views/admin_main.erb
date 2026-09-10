@@ -1,0 +1,42 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Admin - FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    div.action {
+      font-size: 150%;
+      font-weight: bold;
+    }
+
+    a.subaction {
+      font-weight: bold;
+    }
+
+  </style>
+</head>
+<body>
+  <%= erb :_navigation_bar_admin_top %>
+
+  <h1>FANTAIL Admin</h1>
+
+  <%= styled_flash %>
+
+  <div class="action">User Management</div>
+  <ul>
+  <li><a class="subaction" href="/admin/users">Create an account</a>.</li>
+  <li><a class="subaction" href="/admin/reset">Reset account password</a>.</li>
+  </ul>
+
+  <div class="action">System Management</div>
+  <ul>
+  <li><a class="subaction" href="/admin/stats">View system stats</a>.</li>
+  </ul>
+
+  <%= erb :_navigation_bar_admin_bottom %>
+  <%= erb :_footer %>
+</body>
+</html>

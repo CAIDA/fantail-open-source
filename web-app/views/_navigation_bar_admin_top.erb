@@ -1,0 +1,13 @@
+  <table id='navbar_top'>
+  <tr>
+  <td class='navigation'>
+    <a href="/admin">Admin</a> | <a href="/">FANTAIL</a>
+  </td>
+  <td class='session'>
+  <% if @username %>
+    Hello, <b><%= @username %></b> | <a href="/logout">Logout</a>
+  <% else %>
+    <a href="/login">Login</a>
+  <% end %>
+  </td>
+  </table>

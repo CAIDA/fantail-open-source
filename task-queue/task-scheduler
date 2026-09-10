@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## A task scheduler for a FANTAIL-specific task queue implemented with Redis.
+##
+## This implements round-robin scheduling of users so that no single user
+## can hog workers even by submitting a large number of jobs at once.
+##
+## This needs at least Redis 6.2.0 because of LMOVE etc.
+##
+#############################################################################
+
+"""Usage:
+  task-scheduler [options] run
+  task-scheduler [options] control ACTION
+  task-scheduler [options] submit TASK_FILE
+  task-scheduler [options] (dump|dump2)
+  task-scheduler (-h | --help)
+  task-scheduler --version
+
+Options:
+  --host ADDR   Redis server host [default: 127.0.0.1].
+  --port NUM    Redis server port [default: 6379]
+  --db NUM      Redis database [default: 1]
+  --debug       Print additional debugging information.
+  -h --help     Show this screen.
+  --version     Show version.
+"""
+
+import os
+import json
+import sys
+import time
+
+import redis
+from docopt import docopt
+args = docopt(__doc__, version='0.1')
+
+def parse_nonnegative_arg(s):
+   try:
+      n = int(s)
+      if n < 0: raise RuntimeError
+      return n
+   except:
+      print(f"ERROR: invalid argument '{s}'; must be a number >= 0",
+            file=sys.stderr)
+      sys.exit(1)
+
+g_host = args["--host"]
+g_port = parse_nonnegative_arg(args["--port"])
+g_db = parse_nonnegative_arg(args["--db"])
+g_debug = args["--debug"]
+
+#---------------------------------------------------------------------------
+
+class Scheduler(object):
+
+   def __init__(self, host, port, db, debug):
+      self.debug = debug
+      self.redis = redis.Redis(host=host, port=port, db=db)
+
+
+   def start(self):
+      self.task_ready_count = self._count_tasks()  # restore state
+
+      while True:
+         wait_list = ["scheduler_control", "task_inbox"]
+         if self.task_ready_count > 0:
+            wait_list.append("worker_ready_queue")
+
+         if self.debug:
+            print(f"{time.time()}: {self.task_ready_count} tasks ready; waiting on {wait_list} ...", file=sys.stderr)
+
+         key, value = self.redis.blpop(wait_list, 0)
+         key = key.decode()
+         value = value.decode()
+
+         if self.debug:
+            print(f" ... {key}", file=sys.stderr)
+
+         if key == "scheduler_control":
+            if value == "stop":
+               print(f"INFO: exiting on request", file=sys.stderr)
+               return
+
+         elif key == "task_inbox":
+            self._handle_task_inbox(value)
+
+         elif key == "worker_ready_queue":
+            self._handle_worker_ready_queue()
+
+         else: assert(False)
+
+
+   def submit_task(self, task):
+      self.redis.rpush("task_inbox", task)
+
+
+   def submit_control(self, action):
+      self.redis.rpush("scheduler_control", action)
+
+
+   def _handle_task_inbox(self, value):
+      try:
+         task = json.loads(value)
+         if not isinstance(task, dict):
+            raise RuntimeError("task spec not a JSON object")
+      except Exception as e:
+         print(f"WARN: _handle_task_inbox: invalid task spec: {e}",
+               file=sys.stderr)
+         return
+
+      user_id = task.get("user_id")
+      if user_id is None:
+         print(f"WARN: _handle_task_inbox: task spec missing 'user_id'",
+               file=sys.stderr)
+         return
+
+      if not isinstance(user_id, int) and not isinstance(user_id, str):
+         print(f"WARN: _handle_task_inbox: invalid 'user_id'; must be int/str",
+               file=sys.stderr)
+         return
+
+      if self.debug:
+         print(f" ... task: {task}", file=sys.stderr)
+
+      task_id = self.redis.incr("task_id_counter")
+      if self.debug:
+         print(f" ... task_id: {task_id}", file=sys.stderr)
+
+
+      self.redis.set(f"task:{task_id}", value)
+      self.redis.rpush(f"user_tasks:{user_id}", task_id)
+
+      state = {"status": "inprogress", "submission_time": time.time()}
+      self.redis.hset(f"task_state:{task_id}", mapping=state)
+
+      self.task_ready_count += 1
+      if not self.redis.sismember("active_users", user_id):
+         self.redis.sadd("active_users", user_id)
+         self.redis.rpush("user_order", user_id)
+         if self.debug:
+            print(f" ... adding user {user_id}", file=sys.stderr)
+
+
+   def _handle_worker_ready_queue(self):
+      user_id = self.redis.lmove("user_order", "user_order", "LEFT", "RIGHT")
+      if user_id is None:
+         print(f"BUG: _handle_worker_ready_queue: user_order is empty",
+               file=sys.stderr)
+         return
+
+      user_id = user_id.decode()
+      key = f"user_tasks:{user_id}"
+      task_id = self.redis.lmove(key, "worker_wakeup", "LEFT", "RIGHT")
+      if task_id is None:
+         print(f"ERR: _handle_worker_ready_queue: {key} is empty",
+               file=sys.stderr)
+         self.redis.srem("active_users", user_id)
+         self.redis.rpop("user_order")
+         return
+
+      task_id = task_id.decode()
+
+      if self.debug:
+         print(f" ... user_id: {user_id}", file=sys.stderr)
+         print(f" ... task_id: {task_id}", file=sys.stderr)
+
+      self.task_ready_count -= 1
+      if self.redis.llen(key) == 0:
+         self.redis.srem("active_users", user_id)
+         self.redis.rpop("user_order")
+         if self.debug:
+            print(f" ... removing user {user_id}", file=sys.stderr)
+
+
+   def _count_tasks(self):
+      count = 0
+      for k in self.redis.keys("user_tasks:*"):
+         count += self.redis.llen(k)
+
+      return count
+
+
+   def dump(self, verbosity):
+      print("STATE:", file=sys.stderr)
+
+      task_id_counter = self.redis.get("task_id_counter")
+      if task_id_counter is None:
+         task_id_counter = 0
+      else:
+         task_id_counter = task_id_counter.decode()
+
+      print(f">> task_id_counter: {task_id_counter}", file=sys.stderr)
+
+      active_users_count = self.redis.scard("active_users")
+      active_users = ", ".join([u.decode() for u
+                                in self.redis.smembers("active_users")])
+      print(f">> {active_users_count} active_users: {active_users}",
+            file=sys.stderr)
+
+      user_order_count = self.redis.llen("user_order")
+      user_order = ", ".join([u.decode() for u in
+                              self.redis.lrange("user_order", 0, -1)])
+      print(f">> {user_order_count} user_order: {user_order}",
+            file=sys.stderr)
+
+      print(f">> {self._count_tasks()} tasks in user_tasks queues",
+            file=sys.stderr)
+
+      task_keys = [k.decode() for k in sorted(self.redis.keys("task:*"))]
+      user_tasks_keys = [k.decode() for k in
+                         sorted(self.redis.keys("user_tasks:*"))]
+
+      if verbosity == 1:
+         task_ids = ", ".join([k.split(":")[1] for k in task_keys])
+         print(f">> {len(task_keys)} task keys: {task_ids}", file=sys.stderr)
+
+         user_tasks_ids = ", ".join([k.split(":")[1] for k in user_tasks_keys])
+         print(f">> {len(user_tasks_keys)} user_tasks keys: {user_tasks_ids}",
+               file=sys.stderr)
+
+      elif verbosity == 2:
+         print(f">> {len(task_keys)} task keys", file=sys.stderr)
+         print(f">> {len(user_tasks_keys)} user_tasks keys", file=sys.stderr)
+
+         for k in task_keys:
+            value = self.redis.get(k).decode()
+            print(f">> {k}: {value}", file=sys.stderr)
+
+         for k in user_tasks_keys:
+            value = ", ".join([k.decode() for k in self.redis.lrange(k, 0, -1)])
+            print(f">> {k}: {value}", file=sys.stderr)
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+scheduler = Scheduler(g_host, g_port, g_db, g_debug)
+
+if args["run"]:
+   scheduler.start()
+
+elif args["control"]:
+   scheduler.submit_control(args["ACTION"])
+
+elif args["submit"]:
+   with open(args["TASK_FILE"], "r") as f:
+      scheduler.submit_task(f.read())
+
+elif args["dump"]:
+   scheduler.dump(1)
+
+elif args["dump2"]:
+   scheduler.dump(2)
+
+else: assert(False)
+

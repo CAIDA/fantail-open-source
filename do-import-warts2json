@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+
+SERVER=${1:?need SERVER}
+YEAR=${2:?need YEAR}
+FILELIST=${3:?need FILELIST}
+
+export SERVER
+export YEAR
+export file
+SCAMPER_BIN_DIR=${SCAMPER_BIN_DIR:-/opt/scamper/bin}
+export SCAMPER_BIN_DIR
+
+import() {
+    echo $1
+    B=`basename $1`
+    case $B in
+	daily.*) MONITOR=`echo $B | cut -d. -f 6`;;
+	*) MONITOR=`echo $B | cut -d. -f 1`;;
+    esac
+    echo $MONITOR
+
+    gzip -dc $1 | "$SCAMPER_BIN_DIR"/sc_warts2json | fgrep '"trace"' | ./import-traces -s $SERVER -p 9201 -m $MONITOR -i traces.$MONITOR.$YEAR
+
+    # /var/tmp/fantail-scratch/elasticsearch/limber/target/release/limber import -m $MONITOR -c 10 -s 500 http://$SERVER:9200/traces.$MONITOR.$YEAR
+}
+
+export -f import
+
+while read MON; do
+  echo $MON
+  cat $FILELIST | fgrep $MON | parallel -j 5 import
+done

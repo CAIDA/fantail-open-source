@@ -1,0 +1,46 @@
+  <p class="result_title">
+  <%= erb :_trace_query_per_trace_description %>
+  </p>
+  <table class="traceroute">
+  <tr>
+    <th>Hop</th>
+    <th>Address</th>
+    <th>AS</th>
+    <th>RTT (ms)</th>
+  </tr>
+  <% prev_hop = 0 %>
+  <% @trace["hops"].each do |data| %>
+  <%   (prev_hop+1 ... data["probe_ttl"]).each do |hop_number| %>
+  <tr>
+    <td><%= hop_number %></td>
+    <td>*</td>
+    <td></td>
+    <td></td>
+    <td></td>
+  </tr>
+  <%   end %>
+  <%   prev_hop = data["probe_ttl"] %>
+  <%   hostname = data.has_key?("hostnames") ? data["hostnames"]["values"][0] : nil %>
+  <%   ixp = nil %>
+  <%   ixp_prefix = nil %>
+  <%   if data.has_key?("ixp") %>
+  <%     ixp = data["ixp"]["name"] %>
+  <%     ixp_prefix = data["ixp"]["prefix"] %>
+  <%   end %>
+  <%   asnum = data.has_key?("asnum") ? data["asnum"]["value"] : "" %>
+  <tr>
+    <td><%= data["probe_ttl"] %></td>
+    <td><%= (hostname ? "<span class='hostname'>" + escape_html(hostname) + "</span><br/>" : "") + data["addr"] %><%= ixp ? "<br/>(" + ixp_prefix + "<br/>" + escape_html(ixp) + ")" : "" %></td>
+    <td><%= asnum %></td>
+    <td class="rtt"><%= sprintf("%.1f", data["rtt"]) %></td>
+    <td><div class="fraction" style="width:<%= (data["rtt"] + 0.5).floor + 1 %>px">&nbsp;</div></td>
+  </tr>
+  <% end %>
+  <% if @trace["stop_reason"] %>
+  <tr>
+    <td colspan="4">
+      <span class="stop_reason"><%= escape_html(@trace["stop_reason"]) %></span>
+    </td>
+  </tr>
+  <% end %>
+  </table>

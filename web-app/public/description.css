@@ -1,0 +1,24 @@
+span.descr_method {
+}
+
+span.descr_title_destination {
+  color: #0000FF;  /* #2D872D; */
+}
+
+span.descr_destination {
+  color: #0000FF;  /* #2D872D; */
+}
+
+span.descr_orig_dest {
+}
+
+span.descr_source {
+  font-weight: bold;
+}
+
+span.descr_vp {
+  font-style: italic;
+}
+
+span.descr_protocol {
+}

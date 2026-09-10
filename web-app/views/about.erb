@@ -1,0 +1,113 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>About</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    div.action {
+      font-size: 150%;
+      font-weight: bold;
+    }
+
+    a.subaction {
+      font-weight: bold;
+    }
+
+  </style>
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+  <link rel="manifest" href="/site.webmanifest">
+</head>
+<body>
+<%= erb :_navigation_bar_top %>
+<div class="container">
+  <h1>About</h1>
+  <p>
+    Welcome to FANTAIL, a comprehensive topology query system designed to search vast archives of 
+    raw Internet end-to-end path (traceroute) measurement data. The  overarching goal of FANTAIL is 
+    to facilitate a wide range of research areas within the field of Computer and Information Science 
+    and Engineering (CISE) that heavily depend on the emerging sub-discipline of Internet cartography.
+  </p>
+  <p>
+  The capabilities of this system  support and advance various focused research domains within CISE. 
+  These include but are not limited to:
+  </p>
+  <p><b>Mapping Infrastructure Ownership and Interconnection</b>: Understanding the intricate ownership and interconnection structures and dynamics of Internet infrastructure.</p>
+  <p><b>Device Fingerprinting</b>: Exploring methods for device identification and characterization within the digital landscape.</p>
+  <p><b>Outage and Route Hijack Detection</b>: Enhancing the ability to detect and respond to network outages and route hijacking incidents.</p>
+  <p><b>Congestion Analysis</b>: Investigating network congestion patterns and their impact on data flow and quality of service.</p>
+  <p><b>Topological Vulnerability Assessment</b>: Identifying and mitigating vulnerabilities within network topologies.</p>
+
+  <div style="text-decoration:underline">
+    FANTAIL consists of four components:
+  </div>
+  <ol>
+    <li>An interactive web interface &lt;PUBLIC_BASE_URL&gt; </li>
+    <li>An application programming interface (API) built on web standards <a href="https://www.caida.org/projects/fantail/docs/file-formats/">https://www.caida.org/projects/fantail/docs/file-formats/</a> </li>
+    <li>A  full-text search system </li>
+    <li> A big data processing system</li>
+  </ol>
+  <p>
+    The central data type of the system is the traceroute path, which represents the inferred IP-level Internet path that 
+    network traffic would take between two hosts, the measurement vantage point and the destination, as determined with the 
+    traceroute technique by <a href="https://www.caida.org/catalog/software/scamper/">scamper</a>.
+  </p>
+  <div style="text-decoration:underline">
+  The system operates as follows:
+  </div>
+  <ol>
+    <li> Accepts user requests via the web interface/API.</li>
+    <li> Executes queries to find traceroute paths of interest.</li>
+    <li> Optionally executes big data processing on matching traceroute paths.</li>
+    <li> Provides, for download by the user, the matching traceroute paths or the output of big data processing.</li>
+  </ol>
+  <p>
+    FANTAIL leverages the annotated and indexed data generated through the utilization of Spark, SQLite, and Elasticsearch, which originates 
+    from CAIDA Internet traceroute probing data dating back to 2015.
+  </p>
+  
+  <div class="action">Traceroute path querying component</div>
+  <p>For the purposes of querying, a traceroute path consists of: 
+    <ol>  
+      <li>the vantage point address;</li>
+      <li>the destination address; </li>
+      <li>an ordered sequence of traceroute hops with IP address and round-trip time (RTT);</li>
+      <li>path length; </li>
+      <li>whether we reached the destination; </li>
+      <li>whether there is observable evidence of MPLS tunnels in the path</li>
+    </ol>
+  </p>
+
+  <div class="action">Publications</div>
+  <p>
+    Carisimo, Esteban and Mok, Ricky K. and Clark, David D. and Claffy, K. C.
+    "Jitterbug: A New Framework for Jitter-Based Congestion Inference"
+    Proceedings of the 23rd International Conference on Passive and Active Measurement, PAM2022, 2022
+    <a href="https://doi.org/10.1007/978-3-030-98785-5_7">https://doi.org/10.1007/978-3-030-98785-5_7</a>.
+  </p>
+  <p>
+    Luckie, Matthew and Marder, Alexander and Huffaker, Bradley and claffy, k
+    "Learning Regexes to Extract Network Names from Hostnames"
+    AINTEC '21: Asian Internet Engineering Conference, 2021
+    <a href="https://doi.org/10.1145/3497777.3498545">https://doi.org/10.1145/3497777.3498545</a>.
+  </p>
+  <p>
+    Luckie, Matthew and Huffaker, Bradley and Marder, Alexander and Bischof, Zachary and Fletcher, Marianne and Claffy, K
+    "Learning to extract geographic information from internet router hostnames"
+    CoNEXT '21: Proceedings of the17th International Conference on emerging Networking EXperiments and Technologies, 2021
+    <a href="https://doi.org/10.1145/3485983.3494869">https://doi.org/10.1145/3485983.3494869</a>.
+  </p>
+  <p>
+    Deccio, Casey and Hilton, Alden and Briggs, Michael and Avery, Trevin and Richardson, Robert
+    "Behind Closed Doors: A Network Tale of Spoofing, Intrusion,and False DNS Security", 2020
+    <a href="https://doi.org/10.1145/3419394.3423649">https://doi.org/10.1145/3419394.3423649</a>.
+  </p>
+  </div>
+  <%= erb :_funding %>
+  <%= erb :_footer %>
+</body>
+</html>

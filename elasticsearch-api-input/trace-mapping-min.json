@@ -1,0 +1,18 @@
+{
+    "mappings": {
+        "properties": {
+            "trace_id": { "type": "keyword" },
+            "vp_name": { "type": "keyword" },
+            "timestamp": { "type": "long" },
+            "timestamp_usec": { "type": "integer" },
+            "src_addr": { "type": "ip" },
+            "dest_addr": { "type": "ip" },
+            "stop_reason": { "type": "keyword" },
+            "stop_data": { "type": "integer" },
+            "dest_rtt_ms": { "type": "float" },
+            "path_len": { "type": "short" },
+            "hop_addrs": { "type": "ip" },
+            "hops": { "type": "object", "enabled": false }
+        }
+    }
+}

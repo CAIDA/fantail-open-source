@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## Imports traces in JSON format from stdin into Elasticsearch.
+##
+#############################################################################
+
+"""Usage:
+  import-traces [options]
+  import-traces (-h | --help)
+  import-traces --version
+
+Options:
+  -m MONITOR   Name of monitor to set as vp_name in traces.
+  -i INDEX     Target index [default: traces].
+  -s SERVER    Hostname/IP address of Elasticsearch server [default: localhost].
+  -p PORT      Elasticsearch server port [default: 9200].
+  --disable-refresh  Disable refresh_interval during import.
+  --debug      Print additional debugging information.
+  -h --help    Show this screen.
+  --version    Show version.
+"""
+
+import json
+import os
+import sys
+import time
+
+from elasticsearch import Elasticsearch
+from elasticsearch.helpers import streaming_bulk, parallel_bulk
+
+from docopt import docopt
+args = docopt(__doc__, version='0.6')
+
+g_monitor = args["-m"] or ""
+g_index = args["-i"]
+g_server = args["-s"]
+g_port = int(args["-p"])
+g_disable_refresh = args["--disable-refresh"]
+g_debug = args["--debug"]
+
+
+#===========================================================================
+
+def load_traces():
+   for line in sys.stdin:
+      line = line.strip()
+      if g_debug:
+         print(line, file=sys.stderr, end=None)
+
+      # XXX ES client API docs say that we can pass raw JSON to the bulk()
+      #     methods, but this fails with a validation error.
+      #action = '{"_index": "traces", "_source": %s}' % line
+      #yield action
+
+      trace_raw = json.loads(line)
+      trace = {"stop_reason": trace_raw["stop_reason"],
+               "stop_data": trace_raw["stop_data"],
+               "timestamp": trace_raw["start"]["sec"],
+               "timestamp_usec": trace_raw["start"]["usec"],
+               "src_addr": trace_raw["src"],
+               "dest_addr": trace_raw["dst"],
+               "hops": trace_raw.get("hops", []),
+               "vp_name": g_monitor}
+
+      path_len = 0   # Note: trace_raw["hop_count"] isn't what we want
+      hop_addrs = set()
+
+      if "hops" in trace_raw:
+         for hop in trace_raw["hops"]:
+            hop_addrs.add(hop["addr"])
+            if hop["probe_ttl"] > path_len:
+               path_len = hop["probe_ttl"]
+
+            # Note: Ignore (erroneous) TTL-exeeded responses from the
+            #       destination.
+            # XXX:  We only accept echo-reply (icmp_type == 0), which assumes
+            #       we're sending echo-request probes, so this won't work for
+            #       UDP/TCP traceroute.
+            if hop["addr"] == trace_raw["dst"] and hop["icmp_type"] == 0:
+               trace["dest_rtt_ms"] = hop["rtt"]
+
+      trace["path_len"] = path_len
+      trace["hop_addrs"] = list(hop_addrs)
+
+      action = {"_index": g_index, "_source": trace}
+      yield action
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+es = Elasticsearch([{'host': g_server, 'port': g_port, 'scheme': 'http'}],
+                   request_timeout=60, max_retries=1, retry_on_timeout=True)
+
+# Temporarily disable index refresh to speed up indexing.
+if g_disable_refresh:
+   es.indices.put_settings(index=g_index, body={'refresh_interval': -1})
+   #print(es.indices.get_settings(index=g_index))
+
+n = 0
+for ok, result in streaming_bulk(es, load_traces(), max_retries=100):
+   n += 1
+   action, result = result.popitem()
+   doc_id = result["_id"]
+   if not ok:
+      print(n, "failed to index %s: %r" % (doc_id, result))
+   else:
+      print(n, doc_id)
+
+if g_disable_refresh:
+   es.indices.put_settings(index=g_index, body={'refresh_interval': None})
+   es.indices.refresh(index=g_index)

@@ -1,0 +1,13 @@
+docopt
+elasticsearch
+elasticsearch-dsl
+pip
+py-radix
+python-dateutil
+redis
+requests
+setuptools
+six
+tdigest
+urllib3
+wheel

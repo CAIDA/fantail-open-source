@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## A worker for ElasticSearch query jobs.
+##
+## This needs at least Redis 6.2.0 because of LMOVE etc.
+##
+#############################################################################
+
+"""Usage:
+  query-worker [options]
+  query-worker (-h | --help)
+  query-worker --version
+
+Options:
+  --dbdir PATH   Directory with annotation databases [default: .].
+  --outdir PATH  Root directory for outputs [default: .].
+  --tmpdir PATH  Temp directory [default: .].
+  --fantail PATH  Path to fantail script [default: fantail].
+  --host ADDR   Redis server host [default: 127.0.0.1].
+  --port NUM    Redis server port [default: 6379]
+  --db NUM      Redis database [default: 1]
+  --debug       Print additional debugging information.
+  -h --help     Show this screen.
+  --version     Show version.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+import redis
+from docopt import docopt
+args = docopt(__doc__, version='0.1')
+
+def parse_nonnegative_arg(s):
+   try:
+      n = int(s)
+      if n < 0: raise RuntimeError
+      return n
+   except:
+      print(f"ERROR: invalid argument '{s}'; must be a number >= 0",
+            file=sys.stderr)
+      sys.exit(1)
+
+def my_mkdir(d):
+   try:
+      os.mkdir(d)
+   except FileExistsError:
+      pass
+
+#---------------------------------------------------------------------------
+
+g_scriptdir = os.path.dirname(__file__)
+g_dbdir = args["--dbdir"]
+g_outdir = args["--outdir"]
+g_tmpdir = args["--tmpdir"]
+g_fantail = args["--fantail"]
+g_host = args["--host"]
+g_port = parse_nonnegative_arg(args["--port"])
+g_db = parse_nonnegative_arg(args["--db"])
+g_debug = args["--debug"]
+
+tempfile.tempdir = g_tmpdir
+
+#---------------------------------------------------------------------------
+
+if not os.path.exists(g_outdir):
+   print(f"ERROR: output directory {g_outdir} doesn't exist", file=sys.stderr)
+   sys.exit(1)
+
+g_step_dir = g_outdir + "/step-results"
+my_mkdir(g_step_dir)
+
+#---------------------------------------------------------------------------
+
+class Worker(object):
+
+   def __init__(self, host, port, db, debug):
+      self.debug = debug
+      self.redis = redis.Redis(host=host, port=port, db=db)
+
+      self.host = os.uname().nodename
+      pid = os.getpid()
+      start_time = int(time.time())
+      self.worker_id = f"{self.host}:{pid}@{start_time}"
+      self.worker_key = f"worker:{self.worker_id}"
+
+      print(f"INFO: worker {self.worker_id}", file=sys.stderr)
+
+
+   def run(self):
+      while True:
+         if self.debug:
+            print(f"{time.time()}: waiting ...", file=sys.stderr)
+
+         self.redis.rpush("worker_ready_queue", self.worker_id)
+         task_id = self.redis.blmove("worker_wakeup", self.worker_key,
+                                     0, "LEFT", "RIGHT").decode()
+         if self.debug:
+            print(f">> task_id {task_id}", file=sys.stderr)
+
+         result = self._handle_task(task_id)
+
+         if result == True:
+            self.redis.lmove(self.worker_key, f"upload_queue:{self.host}",
+                             "LEFT", "RIGHT")
+
+         elif result == False:
+            self.redis.lmove(self.worker_key, "completed_tasks",
+                             "LEFT", "RIGHT")
+
+         # else result == None: pass
+
+
+   def _handle_task(self, task_id):
+      task_json = self.redis.get(f"task:{task_id}")
+      if task_json is None:
+         print(f"ERR: missing key task:{task_id}", file=sys.stderr)
+         return None
+
+      if g_debug:
+         print(f" ... task: {task_json}", file=sys.stderr)
+
+      try:
+         task = json.loads(task_json.decode())
+         if not isinstance(task, dict):
+            raise RuntimeError("task spec not a JSON object")
+      except Exception as e:
+         print(f"WARN: invalid task spec: {e}", file=sys.stderr)
+         return None
+
+      # XXX validate more of task here
+
+      steps = task["steps"]
+      if len(steps) == 0:
+         print(f"WARN: empty task steps", file=sys.stderr)
+         return None
+
+      state = {"start_time": time.time(), "bound_host": self.host}
+      self.redis.hset(f"task_state:{task_id}", mapping=state)
+
+      step_index = 0
+      while step_index < len(steps):
+         self.redis.hset(f"task_state:{task_id}", key="step_index",
+                         value=step_index)
+
+         step = steps[step_index]
+         if not self._handle_step(step, task_id, step_index):
+            return False
+
+         outpath = self.redis.hget(f"task_state:{task_id}", "working_path")\
+                             .decode()
+         if os.path.getsize(outpath) == 0:
+            break
+
+         step_index += 1
+
+
+      state = {"end_time": time.time(), "status": "succeeded"}
+      self.redis.hset(f"task_state:{task_id}", mapping=state)
+      return True
+
+
+   def _handle_step(self, step, task_id, step_index):
+      step_name = step["step"]
+
+      if step_name == "query":
+         if not self._expand_asnums(step, task_id, "target") or \
+            not self._expand_asnums(step, task_id, "target2"):
+            return False
+
+         result = self._execute_query(step, task_id, step_index)
+
+      elif step_name == "annotate":
+         result = self._execute_annotate(step, task_id, step_index)
+
+      elif step_name in ["hop-addrs", "ip-links", "ip-paths", "ip-rtts",
+                         "peering-links", "router-graph"]:
+         result = self._execute_transform(step, task_id, step_index)
+
+      else:
+         # XXX print warning and add error message to task_state
+         return False
+
+      return result
+
+
+   # {key} should be either "target" or "target2".
+   def _expand_asnums(self, step, task_id, key):
+      if not "as" in step[key]:
+         return True
+
+      if step["start_date"] != "" or step["end_date"] != "":
+         time_range = "-t " + step["start_date"] + "," + step["end_date"]
+      else:
+         time_range = ""
+
+      c = " ".join([f"{g_scriptdir}/expand-asnum", "--dbdir", g_dbdir,
+                    time_range, step[key]])
+
+      tf = tempfile.NamedTemporaryFile(mode="w", prefix=("targets-"),
+                                       dir=g_tmpdir, delete=False)
+      errpath = tf.name + ".err"
+      with open(errpath, "w") as ferr:
+         result = subprocess.run(c, stderr=ferr, stdout=tf, shell=True)
+
+      tf.close()
+
+      if result.returncode == 0:
+         step[key] = "@" + tf.name
+         os.unlink(errpath)
+         return True
+
+      else:
+         error_message = "couldn't execute " + c
+         state = {"status": "failed", "error_message": error_message,
+                  "stderr_path": errpath}
+         self.redis.hset(f"task_state:{task_id}", mapping=state)
+         return False
+
+
+   def _execute_query(self, step, task_id, step_index):
+      limit = "-l " + str(step["limit"])
+      target2 = step["target2"] if step["method"] == "neigh" else ""
+
+      # this key is optional
+      status = "--stop-reason=" + step["status"] if "status" in step else ""
+
+      if step["start_date"] != "" or step["end_date"] != "":
+         time_range = "-t " + step["start_date"] + "," + step["end_date"]
+      else:
+         time_range = ""
+
+      source = "*" if len(step["source"]) == 0 else ",".join(step["source"])
+      source = f"'{source}'"  # quote shell metacharacters, especially *
+
+      # these keys are optional
+      pathdest_ranges = ""
+      for key in ["pathlen", "destrtt"]:
+         ge = step.get(key + "_ge")
+         le = step.get(key + "_le")
+         if ge or le:
+            pathdest_ranges += f" --{key} {ge or ''},{le or ''}"
+
+      c = " ".join([g_fantail, "-m", source, status,
+                    pathdest_ranges, time_range, step["method"], "-F json -A",
+                    limit, step["target"], target2])
+      print(c, file=sys.stderr)
+      return self._execute_command("query", c, g_step_dir, task_id, step_index)
+
+
+   def _execute_transform(self, step, task_id, step_index):
+      trace_path = self.redis.hget(f"task_state:{task_id}", "working_path")\
+                             .decode()
+
+      format_option = "-F " + step["format"] if "format" in step else ""
+      filter_option = "--filter " + step["filter"] if "filter" in step else ""
+      transform = step["step"]
+      c = " ".join([g_scriptdir + "/transform-step", "--outdir",
+                    g_step_dir, "--tmpdir", g_tmpdir, format_option,
+                    transform, str(task_id), str(step_index),
+                    trace_path])
+      print(c, file=sys.stderr)
+      return self._execute_command(transform, c, g_step_dir, task_id,
+                                   step_index, capture_stdout=False)
+
+
+   def _execute_annotate(self, step, task_id, step_index):
+      trace_path = self.redis.hget(f"task_state:{task_id}", "working_path")\
+                             .decode()
+
+      opts = ["--" + x for x in step["data"]]
+      c = " ".join([g_scriptdir + "/annotate-step", "--dbdir", g_dbdir,
+                    "--outdir", g_step_dir, "--tmpdir", g_tmpdir,
+                    *opts, str(task_id), str(step_index), trace_path])
+      print(c, file=sys.stderr)
+      return self._execute_command("annotate", c, g_step_dir, task_id,
+                                   step_index, capture_stdout=False)
+
+
+   def _execute_command(self, step_name, command, outdir, task_id, step_index,
+                        capture_stdout=True):
+      start_time = time.time()
+
+      outpath = f"{outdir}/{task_id}_{step_index}.out"
+      errpath = f"{outdir}/{task_id}_{step_index}.err"
+
+      opts = {}
+      if capture_stdout:
+         opts["stdout"] = open(outpath, "w")
+
+      with open(errpath, "w") as ferr:
+         result = subprocess.run(command, stderr=ferr, shell=True, **opts)
+
+      if capture_stdout:
+         opts["stdout"].close()
+
+      if result.returncode == 0:
+         state = {"working_path": outpath}
+         self.redis.hset(f"task_state:{task_id}", mapping=state)
+
+         progress = {"step": step_name, "start_time": start_time,
+                     "end_time": time.time(), "stdout_path": outpath,
+                     "stderr_path": errpath, "command": command}
+         progress_json = json.dumps(progress)
+         self.redis.rpush(f"task_progress:{task_id}", progress_json)
+         return True
+
+      else:
+         error_message = "couldn't execute " + command
+         state = {"status": "failed", "error_message": error_message,
+                  "stderr_path": errpath}
+         self.redis.hset(f"task_state:{task_id}", mapping=state)
+         return False
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+worker = Worker(g_host, g_port, g_db, g_debug)
+worker.run()

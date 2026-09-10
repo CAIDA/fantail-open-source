@@ -1,0 +1,14 @@
+    <span class='descr_method' style='overflow-wrap: break-word;
+    white-space: normal;
+    width: 50rem;
+    display: inline-block;'>
+  <%= case @definition['method']
+      when 'dest' then 'Destination'
+      when 'addr' then 'Address'
+      when 'neigh' then 'Neighbor'
+      else '[INTERNAL ERROR]'
+      end %> query of <%= escape_html(@definition['target']) %>
+  <%= ' and ' if @definition['method'] == 'neigh' %>
+  <%= escape_html(@definition['target2']) if @definition['method'] == 'neigh' %>
+  from <%= @definition['source'].empty? ? "All VPs" : @definition['source'].length.to_s + " VP(s)" %>
+</span>

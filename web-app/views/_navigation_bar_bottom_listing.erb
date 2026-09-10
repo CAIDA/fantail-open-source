@@ -1,0 +1,18 @@
+  <table id='navbar_bottom'>
+  <tr>
+  <td class='navigation'>
+    <a href="/">Home</a>
+  </td>
+  <% if @username %>
+  <td class='navigation'>
+    | <a href="/list-completed/queries">Completed Queries</a>
+  </td>
+  <td class='navigation'>
+    | <a href="/query-trace">Query Traces</a>
+  </td>
+  <td class='navigation_last'>
+    | <a href="/execute-recipe">Execute Recipe</a>
+  </td>
+  <% end %>
+  </tr>
+  </table>

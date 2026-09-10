@@ -1,0 +1,64 @@
+body {
+  font-family: sans-serif;
+}
+
+h1 {
+  color: #919191; /* #7F7F7F; */
+}
+
+div.nojavascript {
+  margin: 10px 20px 20px 20px;
+  padding: 15px;
+  width: 500px;
+  border-style: solid;
+  border-color: #919191;
+  font-style: italic;
+}
+
+div#flash {
+  margin: 10px 20px 20px 20px;
+  padding: 15px;
+  border-style: solid;
+  border-color: red;
+}
+
+div.flash {
+  font-size: 125%;
+  font-weight: bold;
+  font-style: italic;
+}
+
+table#navbar_top {
+  border-top: hidden;
+  border-left: hidden;
+  border-right: hidden;
+  border-bottom: 2px solid #F5F2FF; /* #BBA8FF; */
+  width: 100%;
+}
+
+table#navbar_top td.navigation {
+  text-align: left;
+}
+
+table#navbar_top td.session {
+  text-align: right;
+}
+
+table#navbar_bottom {
+  margin-top: 20px;
+  border-top: 2px solid #F5F2FF; /* #BBA8FF; */
+  border-left: hidden;
+  border-right: hidden;
+  border-bottom: hidden;
+  width: 100%;
+  white-space: nowrap;
+}
+
+table#navbar_bottom td.navigation {
+  text-align: left;
+}
+
+table#navbar_bottom td.navigation_last {
+  text-align: left;
+  width: 100%;
+}

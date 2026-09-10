@@ -1,0 +1,108 @@
+#!/usr/bin/env ruby
+
+#############################################################################
+## Adds an account and password hash to state.db.
+##
+#############################################################################
+
+require 'rubygems'
+require 'ostruct'
+require 'optparse'
+
+require 'amalgalite'
+require 'bcrypt'
+
+$options = OpenStruct.new
+$options.features = ""
+$options.full_name = ""
+$options.organization = ""
+$options.notes = ""
+$options.state_db = "state.db"
+
+opts = OptionParser.new
+
+opts.on("--user", "=STR", "username") do |v|
+  $options.user = v
+end
+
+opts.on("--password", "=STR", "password") do |v|
+  $options.password = v
+end
+
+opts.on("--features", "=STR", "comma-separated list of features") do |v|
+  $options.features = v
+end
+
+opts.on("--full-name", "=STR", "full name") do |v|
+  $options.full_name = v
+end
+
+opts.on("--organization", "=STR", "organization") do |v|
+  $options.organization = v
+end
+
+opts.on("--notes", "=STR", "notes") do |v|
+  $options.notes = v
+end
+
+opts.on("--[no-]change", TrueClass,
+        "change password if an account already exists") do |v|
+  $options.change = v
+end
+
+opts.on("--state-db", "=PATH",
+	"location of the tod-web state database file") do |v|
+  $options.state_db = v
+end
+
+opts.on("-v", "--[no-]verbose", TrueClass,  "show detailed progress") do |v|
+  $options.verbose = v
+end
+
+begin
+  ARGV.replace opts.parse(*ARGV)
+rescue OptionParser::ParseError
+  $stderr.puts "ERROR: " + $!.to_s
+  $stderr.puts opts
+  exit 1
+end
+
+unless $options.user
+  $stderr.puts "ERROR: missing --user option"
+  exit 1
+end
+
+unless $options.password
+  $stderr.puts "ERROR: missing --password option"
+  exit 1
+end
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+password_hash = BCrypt::Password.create $options.password
+
+db = Amalgalite::Database.new $options.state_db, "r+"
+db.define_busy_handler do |n| true end   # always retry on busy
+
+if db.first_value_from "SELECT password FROM Accounts
+                        WHERE username=? ", $options.user
+  unless $options.change
+    $stderr.printf "ERROR: user '%s' alreadys exists and --change was not specified; not overwriting.\n", $options.user
+    exit 1
+  end
+
+  db.execute "UPDATE Accounts SET password=?
+              WHERE username=? ", password_hash, $options.user
+
+  printf "Successfully updated user '%s' to password hash '%s'.\n",
+         $options.user, password_hash
+else
+  db.execute "INSERT INTO Accounts VALUES(NULL, ?, ?, ?, ?, ?, ?)",
+             $options.user, password_hash, $options.features,
+             $options.full_name, $options.organization, $options.notes
+  printf "Successfully added user '%s' to password hash '%s'.\n",
+         $options.user, password_hash
+end
+

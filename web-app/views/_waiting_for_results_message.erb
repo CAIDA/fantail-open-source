@@ -1,0 +1,12 @@
+  <div class='message'>
+    <p><img src="loading.gif"/>
+       <span class='message'>Waiting for measurement to complete ...</span>
+       <br/>
+       <span class='elapsed'>
+         (started <%= GeneralUtils.human_time_period(@elapsed) %> ago)
+       </span>
+       <br/>
+       <p class='notice'>Measurements will time out in 120 seconds.  This page will automatically refresh in <%= @delay %> seconds.</p>
+       <p>You can wait here for the measurement to complete, or view a list of all <a href="/list-unfinished/tasks">unfinished measurements</a> and wait there (note: the unfinished list isn't dynamically refreshed).</p>
+    </p>
+  </div>

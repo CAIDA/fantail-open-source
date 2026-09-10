@@ -1,0 +1,548 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Query Historical Data - Traceroute Paths</title>
+
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+   <script src="https://unpkg.com/react@17/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@17/umd/react-dom.development.js" crossorigin></script>
+  <!-- Babel for JSX transpiling -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style type="text/css">
+    div.form {
+      margin-left: 20px;
+      margin-right: 20px;
+      margin-top: 20px;
+    }
+
+    fieldset legend {
+      font-size: 125%;
+    }
+
+    input {
+      font-family: sans-serif;
+      font-size: 100%;
+    }
+    .help-mode .help-text {
+      display: block;
+      background-color: oldlace;
+      padding: 0.5rem;
+      border-radius: 0.5rem;
+    }
+    .help-text {
+      font-size: 80%;
+      display: none
+    }
+    .switch {
+  position: relative;
+  display: inline-block;
+  width: 60px;
+  height: 34px;
+}
+
+.switch input { 
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  cursor: pointer;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: #ccc;
+  -webkit-transition: .4s;
+  transition: .4s;
+}
+
+.slider:before {
+  position: absolute;
+  content: "";
+  height: 20px;
+  width: 20px;
+  left: 4px;
+  bottom: 4px;
+  background-color: white;
+  -webkit-transition: .4s;
+  transition: .4s;
+}
+
+input:checked + .slider {
+  background-color: #F7D99F;
+}
+
+input:focus + .slider {
+  box-shadow: 0 0 1px #F7D99F;
+}
+
+input:checked + .slider:before {
+  -webkit-transform: translateX(20px);
+  -ms-transform: translateX(20px);
+  transform: translateX(20px);
+}
+
+/* Rounded sliders */
+.slider.round {
+  border-radius: 34px;
+  height: 28px;
+  width: 50px;
+}
+
+.slider.round:before {
+  border-radius: 50%;
+}
+.tab {
+  overflow: hidden;
+  border: 1px solid #ccc;
+  background-color: #f1f1f1;
+}
+
+/* Style the buttons that are used to open the tab content */
+.tab label,
+.tab input {
+  background-color: inherit;
+  float: left;
+  border: none;
+  outline: none;
+  cursor: pointer;
+  padding: 14px 16px;
+  transition: 0.3s;
+}
+.tab input[type="radio"] {
+ display: none;
+ //  opacity:0.01;
+}
+
+/* Change background color of buttons on hover */
+.tab div:hover {
+  background-color: #ddd;
+}
+
+/* Create an active/current tablink class */
+.tab div.active {
+  background-color: #ccc;
+}
+
+/* Style the tab content */
+.tabcontentDiv {
+  display: none;
+  padding: 6px 12px;
+  border: 1px solid #ccc;
+  border-top: none;
+}
+
+.tabcontent {
+  display: none;
+}
+div.suggestion:hover {
+  background-color: #ccc;
+  cursor: pointer;
+}
+  </style>
+  <style>
+  .tabs {
+    display: flex;
+    border-bottom: 2px solid #ccc;
+    margin-bottom: 20px;
+  }
+  
+  .tab {
+    padding: 10px 20px;
+    cursor: pointer;
+    background-color: #f1f1f1;
+    border: none;
+    border-bottom: 2px solid transparent;
+    transition: all 0.3s ease;
+    outline: none;
+    font-size: 16px;
+  }
+  
+  .tab:hover {
+    background-color: #e0e0e0;
+  }
+  
+  .tab.active {
+    background-color: #fff;
+  }
+  
+  .content {
+    padding: 20px;
+    background-color: #fff;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+  }
+  
+  </style>
+
+  <script src="preset.js"></script>
+  <script src="chart.min.js"></script>
+  <script src="chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="cctlds.js"></script>
+  <script src="vp-avail.js"></script>
+  <script src="vp-metadata.js"></script>
+  <script src="vp-selection-fns.js"></script>
+  <script>
+    function toggleHelp() {
+      var element = document.body;
+      element.classList.toggle("help-mode");
+    }
+  </script>
+  <script>
+    function openMethod(evt, methodName) {
+      // evt. preventDefault()
+      // Declare all variables
+      var i, tabcontent, tablinks;
+    
+      // Get all elements with class="tabcontent" and hide them
+      tabcontent = document.getElementsByClassName("tabcontent");
+      for (i = 0; i < tabcontent.length; i++) {
+        tabcontent[i].style.display = "none";
+      }
+    
+      // Get all elements with class="tablinks" and remove the class "active"
+      tablinks = document.getElementsByClassName("tablinks");
+      for (i = 0; i < tablinks.length; i++) {
+        tablinks[i].className = tablinks[i].className.replace(" active", "");
+      }
+    
+      // Show the current tab, and add an "active" class to the button that opened the tab
+      // document.getElementById(methodName).style.display = "block";
+      tabContent = document.getElementById("tabcontentDiv");
+      for (i=0; i < tabContent.children.length; i++) {
+        currNode = tabContent.children[i];
+        if (currNode.classList.contains(methodName)) {
+          tabContent.children[i].style.display = "block";
+        }
+      }
+      evt.currentTarget.className += " active";
+    }
+  </script>
+  <script>
+    function disableNeighborTarget(type) {
+      if (type != "neigh") {
+        document.getElementById('target2').disabled = true;
+      } else {
+        document.getElementById('target2').disabled = false;
+      }
+    }
+  </script>
+</head>
+<body onload="populate('query-form');">
+  <%= erb :_navigation_bar_top %>
+  <noscript><div class="nojavascript">Enable JavaScript for full functionality.</div></noscript>
+ <div class="container">
+  <h1>Query and Process Traces</h1>
+
+  <%= styled_flash %>
+  
+  <div style="display: flex; justify-content: space-between; align-items: baseline">
+    <div>
+      Please refer to the <a href="https://www.caida.org/projects/fantail/docs/">API documentation</a> for more details.
+    </div>
+    <div style="display: flex; align-items: center">
+      Help&nbsp;
+      <label class="switch">
+        <input type="checkbox" onclick="toggleHelp()">
+        <span class="slider round"></span>
+      </label>
+    </div>
+  </div>
+
+<!--  <details>
+    <summary>Intro to making queries</summary>
+ <pre>
+(1) select VP (optional)  [Or set of VPs that match an attribute: country, org type]
+	within column = OR, e.g., Asia OR North America.
+	across column = AND, e.g., Europe AND research
+
+(then FANTAIL will pop up the number of VPs that match that selection)
+
+(2) click on "Show data availability" (optional)
+	-> get visual depiction of what months have data from selected VPs
+
+(3) Fill in start date and end date.
+
+(4) Fill in query method
+	(details in proposal, but would be good to create new documentation explaining this)
+
+(5) Specify target address or prefix (or can be a set of addresses or prefixes sepaerated by a comma, see the Example) for target and/or neighbor.
+
+(6) Specify other conditions; trace status, path length, RTT
+	(it will be an AND of all specified conditions)
+
+(7) Specify data processing "task" to execute on data. (optional)
+	(provide 1-2 sentence explanation for each, per proposal if possible)
+
+	AS peering links: uses AS assignment data set (link to that data set)
+	router-level graph: uses ITDK router-level graph (link to that data set page)
+</pre> -->
+  </details>
+
+  <div class='form'>
+  <form id='query-form' method='POST' action='/query-trace'>
+
+    <fieldset>
+    <legend >Vantage Points</legend>
+      <div class="help-text">
+        Select VP or set of VPs that match an attribute (continent, country, org type)
+        <ul>
+          <li>within column = OR, e.g., Asia OR North America </li>
+          <li>across column = AND, e.g., Europe AND research</li>
+        </ul>
+        FANTAIL will populate the number of VPs that match that selection.
+      </div>
+
+      <br/>
+<div style='display: flex; flex-direction: row'>
+  <div style='display: flex; flex-direction: column'>
+      <label for='continent' style='align-self: center'>Continent</label>
+      <select id='continent' name='continent[]' size="8" multiple="multiple" onchange='findSelectedVPs()'>
+      </select>
+      <button type="button" onclick='clearSelectedOptions("continent"); findSelectedVPs()'>Clear</button>
+  </div>
+  <div style='display: flex; flex-direction: column'>
+    <label for='country' style='align-self: center'>Country</label>
+      <select id='country' name='country[]' size="8"  multiple="multiple" onchange='findSelectedVPs()'>
+      </select>
+      <button type="button" onclick='clearSelectedOptions("country"); findSelectedVPs()'>Clear</button>
+  </div>
+  <div style='display: flex; flex-direction: column'>
+    <label for='orgtype' style='align-self: center'>Org Type</label>
+      <select id='orgtype' name='orgtype[]' size="8" multiple="multiple" onchange='findSelectedVPs()'>
+      </select>
+      <button type="button" onclick='clearSelectedOptions("orgtype"); findSelectedVPs()'>Clear</button>
+  </div>
+  <div id='output'></div>
+</div>
+<div style="display: flex; justify-content: start; align-items: center">
+    <button type="button" onclick='showDataAvail()'>Show Data Availability</button>
+    <div class="help-text" style="margin-left: 1rem;">
+      (optional) displays a time series of data availability from selected VPs
+    </div>
+</div>
+</p>
+<p>
+<div id='data_avail' style='visibility: hidden; display: flex; flex-direction: column'>
+  <canvas id='data_avail_canvas' width='600px' height='125px' style='align-self: center'></canvas>
+  <div style='align-self: center'>
+    <span>Change Date Range:&nbsp;&nbsp;&nbsp;</span>
+    <span>
+      <label for='min_year'>Min:</label>
+      <select id='min_year' onchange='onChartRangeChange("min_year")'>
+      </select>
+    </span>
+    &nbsp;&nbsp;
+    <span>
+      <label for='max_year'>Max:</label>
+      <select id='max_year' onchange='onChartRangeChange("max_year")'>
+      </select>
+    </span>
+  </div>
+</div>
+    </fieldset>
+
+    <!-- ================================================================ -->
+
+    <br />
+    <fieldset>
+    <legend>Target</legend>
+      <div id="target-input"></div>
+    </fieldset>
+
+    <!-- ================================================================ -->
+
+    <br/>
+    <fieldset>
+      <legend>Query</legend>
+      <label for='start_date'>Start Date:</label>
+      <input id='start_date' type='text' name='start_date' size='10' maxlength='10'/>
+      &nbsp;&nbsp;&nbsp;
+      <label for='end_date'>End Date:</label>
+      <input id='end_date' type='text' name='end_date' size='10' maxlength='10'/>
+      <blockquote>
+      <p style="font-size: 80%;">
+	<span id="import_date_range"></span><br/><br/>
+	Dates can be <i>YYYY</i>, <i>YYYY-MM</i>, or <i>YYYY-MM-DD</i>.<br/>
+	Leave start/end (or both) blank for an open-ended range.<br/>
+	End date is exclusive.
+      </p>
+      </blockquote>
+
+      <!-- ------------------------------------------------------------ -->
+
+
+      <div style="display: flex;">
+      </div>
+
+      <!-- ------------------------------------------------------------ -->
+
+      <span>
+      <label for='limit'>Max Traces:</label>
+      <select name='limit'>
+        <option>1</option>
+        <option>10</option>
+        <option selected="selected">50</option>
+        <option>100</option>
+        <option>500</option>
+      </select>
+      (number of traces to be retrieved)
+      </span>
+      <br/>
+
+      <!-- ------------------------------------------------------------ -->
+
+      <span>
+      <label for='status'>Trace Status:</label>
+      <select name='status'>
+        <option value=''>any</option>
+        <option value='COMPLETED'>reached destination</option>
+        <option value='LOOP'>stopped on loop</option>
+        <option value='GAPLIMIT'>stopped on gap limit</option>
+        <option value='UNREACH'>stopped on ICMP dest unreachable</option>
+      </select>
+      </span>
+      <div class="help-text">
+        <ul>
+          <li><b>reached destination</b> – traceroute finished successfully by getting a response from the destination,</li>
+          <li><b>stopped on loop</b> – traceroute stopped due to the detection of a loop; that is, an address seen earlier in the traceroute path is seen again, except when repeated in adjacent hops (with some caveats),</li>
+          <li><b>stopped on gaplimit</b> – traceroute stopped after 5 successive non-responding hops despite multiple attempts per non-responding hop (this often means that a firewall is blocking probes or that there’s no host at the destination address),</li>
+          <li><b>stopped on ICMP dest unreachable</b> – traceroute stopped on receiving an ICMP destination unreachable response message. </li>
+        </ul>
+      </div>
+      <br/>
+
+      <!-- ------------------------------------------------------------ -->
+
+      <span>
+      <label>Path Length:</label>
+
+      &nbsp;
+      <label for='pathlen_ge'>&ge;</label>
+      <input id='pathlen_ge' type='text' name='pathlen_ge' size='3' maxlength='3'/>
+      &nbsp;&nbsp;<i>and</i>&nbsp;&nbsp;
+      <label for='pathlen_le'>&le;</label>
+      <input id='pathlen_le' type='text' name='pathlen_le' size='3' maxlength='3'/>
+      </span>
+      <div class="help-text">
+        <ul>
+          <li>The path length is not the number of responding hops, but the highest TTL (time to live) value that generated a response.</li>
+          <li>The query will match traceroutes with path lengths that fall within the given length range (L <= length <= U). A missing lower/upper value in Path Length means the lowest/highest possible value, respectively ( length <= L and length >= U).</li>
+        </ul>
+      </div>
+      <br/>
+
+      <!-- ------------------------------------------------------------ -->
+
+      <span>
+      <label>Destination RTT (ms):</label>
+
+      &nbsp;
+      <label for='destrtt_ge'>&ge;</label>
+      <input id='destrtt_ge' type='text' name='destrtt_ge' size='3' maxlength='10'/>
+      &nbsp;&nbsp;<i>and</i>&nbsp;&nbsp;
+      <label for='destrtt_le'>&le;</label>
+      <input id='destrtt_le' type='text' name='destrtt_le' size='3' maxlength='10'/>
+      </span>
+      <div class="help-text">
+        Sets  the destination RTT (round trip time) interval to return traceroutes with an RTT, in ms, from a responding destination that falls within the given range. A traceroute that didn’t get a response from the destination (that is, didn’t have a completed status) will never match this condition.
+      </div>
+
+    </fieldset>
+
+    <!-- ================================================================ -->
+
+    <br/>
+    <fieldset>
+      <legend>Data Processing</legend>
+      <span>These are predefined data processes that are run against the traceroutes matching the query above. Rather than return the raw traceroutes, this returns the data from the selected processing task.</span>
+
+      <br/>
+      <span>
+      <label for='transform'>Task:</label>
+      <select name='transform'>
+        <option value=''>none</option>
+        <option value='hop-addrs'>hop addresses</option>
+        <option value='ip-links'>IP links</option>
+        <option value='ip-paths'>IP paths</option>
+        <option value='ip-rtts'>IP-RTT distributions</option>
+        <option value='peering-links'>AS peering links</option>
+        <option value='router-graph'>router-level graph</option>
+      </select>
+      </span>
+      <br/>
+
+
+      <div style="margin-left: 2rem">
+      <span style="font-size: 80%;">
+        <b><a href="https://www.caida.org/projects/fantail/docs/file-formats/#hop-addresses-hop-addrs">hop addresses</a></b> &#8212; extract unique IP addresses (including the destination if it responded)<br/>
+      </span>
+      <span class="help-text">
+        The output doesn’t include the address of the vantage point.
+      </span>
+      <span style="font-size: 80%;">
+        <b><a href="https://www.caida.org/projects/fantail/docs/file-formats/#ip-links-ip-links">IP links</a></b> &#8212; extract unique IP links (direct and indirect)<br/>
+      </span>
+      <span class="help-text">
+        A direct IP link is a link between two adjacent responding hops, including between the last intermediate hop and the destination. 
+        An indirect IP link is a link between two responding hops (or hop and destination) separated by one or more non-responding hops.
+
+      </span>  
+      <span style="font-size: 80%;">
+        <b><a href="https://www.caida.org/projects/fantail/docs/file-formats/#ip-paths-ip-paths">IP paths</a></b> &#8212; extract unique IP paths<br/>
+      </span>
+      <span class="help-text">
+        The ip-paths data transformation extracts unique IP paths from traceroute paths and outputs them in a highly condensed text format.
+        Text output contains one path per line in the following format:
+          <pre>&lt;path&gt; &lt;count&gt; </pre>
+          where <b>&lt;path&gt;</b> is a sequence of hops separated by <i>“=”</i> or <i>“-n-”</i>, 
+          in the same way as in the IP Links (ip-links) text format, 
+          and <b>&lt;count&gt;</b> is the number of source traceroute paths where the unique IP path appeared. The <b>&lt;path&gt;</b>
+          does not contain the address of the vantage point.
+        If a trace has a responding destination, then the destination address will appear prefixed with “D” in the path. If more than one address responded at a hop, then all hop addresses are listed separated with commas in the output.
+      </span>
+      <span style="font-size: 80%;">
+        <b><a href="https://www.caida.org/projects/fantail/docs/file-formats/#ip-rtt-distributions-ip-rtts">IP-RTT distributions</a></b> &#8212; calculate min, max, avg, stddev, and percentiles (25th, 50th, 75th, and 95th) of RTTs for each IP hop/destination per monitor<br/>
+      </span> 
+      <span class="help-text">
+        Text output contains one set of statistics per pair of (vantage point, IP address) per line in the following format:
+        <pre>&lt;vp=addr&gt; &lt;count&gt; &lt;min&gt; &lt;max&gt; &lt;avg&gt; &lt;stddev&gt; &lt;25th&gt; &lt;50th&gt; &lt;75th&gt; &lt;95th&gt;</pre>
+        where <b>vp</b> is the name/ID of the vantage point, <b>addr</b> is the hop or responding destination address, &lt;<b>count</b>&gt; is the number of RTT samples for the given &lt;vp=addr&gt;, and the remaining fields are the RTT statistics. If &lt;<b>count</b>&gt; is 1, then we set &lt;<b>stddev</b>&gt; and all percentile values to 0.0, since these computations require at least two values.
+      </span>
+      <span style="font-size: 80%;">
+        <b><a href="https://www.caida.org/projects/fantail/docs/file-formats/#as-peering-links-peering-links">AS peering links</a></b> &#8212; extract unique AS peering links (direct and indirect)<br/>
+      </span>
+      <span class="help-text">
+        The peering-links data transformation examines IP links with AS number annotations , as produced by 
+        the ip-links transformation, and extracts unique AS peering links, which are IP links between two routers with different AS ownership. 
+      </span>
+      <span style="font-size: 80%;">
+        <b><a href="https://www.caida.org/projects/fantail/docs/file-formats/#router-level-graph-router-graph">router-level graph</a></b> &#8212; generate a router-level graph using alias resolution data<br/>
+      </span>
+      <span class="help-text">
+        The router-graph data transformation examines IP links with alias set annotations, as produced by the ip-links transformation, and extracts unique router links, which represent links between two alias sets (rather than between two interface addresses as in IP links).
+      </span>
+      </div>
+
+    </fieldset>
+
+    <!-- ================================================================ -->
+
+    <br/>
+    <input type='submit' value='Submit'/>
+    <input type='reset' value='Reset'/>
+  </form>
+  </div>
+ </div>
+
+  <%= erb :_footer %>
+
+  <script src="vp-selection-setup.js"></script>
+  <script type="text/babel" src="targetquery-tabs.min.js"></script>
+</body>
+</html>

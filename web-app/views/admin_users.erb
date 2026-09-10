@@ -1,0 +1,71 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Admin - FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    div.form {
+      margin-left: 20px;
+      margin-right: 20px;
+      margin-top: 20px;
+    }
+
+    fieldset legend {
+      font-size: 125%;
+    }
+
+    input {
+      font-family: sans-serif;
+      font-size: 100%;
+    }
+
+    label.required {
+      font-style: bold;
+    }
+  </style>
+  <script type="text/javascript" src="/preset.js"></script>
+</head>
+<body onload="populate('create-form');">
+  <%= erb :_navigation_bar_admin_top %>
+  <noscript><div class="nojavascript">Enable JavaScript for full functionality.</div></noscript>
+
+  <h1>Create an Account</h1>
+
+  <%= styled_flash %>
+
+  <div class='form'>
+  <form id='create-form' method='POST' action='/admin/users'>
+    <fieldset>
+      <label class='required' for='username'>Username:</label>
+      <input id='username' type='text' name='username' size='75' maxlength='100'/>
+      <br/>
+      <legend>User Information</legend>
+      <label for='full_name'>Full Name:</label>
+      <input id='full_name' type='text' name='full_name' size='75' maxlength='100'/>
+      <br/>
+      <label for='organization'>Organization:</label>
+      <input id='organization' type='text' name='organization' size='75' maxlength='100'/>
+      <br/>
+      Notes:<br/>
+      <textarea name='notes' rows='4' cols='75'></textarea>
+    </fieldset>
+
+    <br/>
+    <fieldset>
+      <legend>Allowed Features</legend>
+      <input type='checkbox' name='feature0' value='admin'>admin privileges<br/>
+    </fieldset>
+
+    <br/>
+    <input type='submit' value='Submit'/>
+    <input type='reset' value='Reset'/>
+  </form>
+  </div>
+
+  <%= erb :_navigation_bar_admin_bottom %>
+  <%= erb :_footer %>
+</body>
+</html>

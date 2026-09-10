@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## Annotates input traces with aliases, ASes, hostnames, and/or IXPs.
+##
+#############################################################################
+
+"""Usage:
+  annotate-step [options] TASK_ID STEP_INDEX FILE
+  annotate-step (-h | --help)
+  annotate-step --version
+
+Options:
+  --aliases     Annotate with aliases.
+  --ases        Annotate with ASes.
+  --hostnames   Annotate with hostnames.
+  --ixps        Annotate with IXPs.
+  --dbdir PATH   Directory with annotation databases [default: .].
+  --outdir PATH  Output directory [default: .].
+  --tmpdir PATH  Temp directory [default: .].
+  --debug       Print additional debugging information.
+  -h --help     Show this screen.
+  --version     Show version.
+"""
+
+import collections
+import json
+import os
+import pipes
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from docopt import docopt
+from tdigest import TDigest
+
+args = docopt(__doc__, version='0.1')
+
+#---------------------------------------------------------------------------
+
+g_scriptdir = os.path.dirname(__file__)
+g_task_id = args["TASK_ID"]
+g_step_index = args["STEP_INDEX"]
+g_file = args["FILE"]
+g_dbdir = args["--dbdir"]
+g_outdir = args["--outdir"]
+g_tmpdir = args["--tmpdir"]
+g_debug = args["--debug"]
+
+tempfile.tempdir = g_tmpdir
+
+if g_task_id and \
+   not any([args[x] for x in ["--aliases", "--ases", "--hostnames", "--ixps"]]):
+   print("ERROR: must specify at least one of --aliases, --ases, " +
+         "--hostnames, or --ixps", file=sys.stderr)
+   sys.exit(1)
+
+if not os.path.exists(g_file):
+   print(f"ERROR: input file {g_file} doesn't exist", file=sys.stderr)
+   sys.exit(1)
+
+#---------------------------------------------------------------------------
+
+# Analyze the input traces and compute the best dataset timestamp to use
+# for annotating with aliases, ASes, or IXPs.  We want a timestamp that is
+# closest to the most traceroute timestamps to minimize dataset error.
+#
+# Given result timestamps can be heavily skewed, what's better, median or
+# something like trimmed_mean(10, 90)?
+def compute_dataset_time():
+   digest = TDigest()
+
+   with open(g_file, "r") as f:
+      for line in f:
+         trace = json.loads(line) # don't catch json.decoder.JSONDecodeError
+         digest.update(trace["timestamp"])
+
+   return int(digest.percentile(50))
+
+
+def annotate_aliases(dataset_time):
+   c = " ".join(["python3", f"{g_scriptdir}/spark-anno-aliases.py",
+                 "--time", str(dataset_time), "--db",
+                 g_dbdir + "/aliases.db", "--pipe"])
+   return c
+
+
+def annotate_ases(dataset_time):
+   c = " ".join(["python3", f"{g_scriptdir}/spark-anno-ases.py", "--time",
+                 str(dataset_time), "--db", g_dbdir + "/asnums.db", "--pipe"])
+   return c
+
+
+def annotate_hostnames():
+   c = " ".join(["python3", f"{g_scriptdir}/spark-anno-hostnames.py", "--db",
+                 g_dbdir + "/hostnames.db", "--pipe"])
+   return c
+
+
+def annotate_ixps(dataset_time):
+   c = " ".join(["python3", f"{g_scriptdir}/spark-anno-ixps.py", "--time",
+                 str(dataset_time), "--db", g_dbdir + "/ixps.db", "--pipe"])
+   return c
+
+
+def execute_command(command):
+
+   result = subprocess.run(command, stdout=tf, shell=True)
+   tf.close()
+
+   if result.returncode == 0:
+      outpath = f"{g_outdir}/{g_task_id}_{g_step_index}.out"
+      shutil.move(tf.name, outpath)
+
+   return result.returncode
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+if any([args[x] for x in ["--aliases", "--ases", "--ixps"]]):
+   dataset_time = compute_dataset_time()
+
+commands = []
+
+if args["--aliases"]:
+   commands.append(annotate_aliases(dataset_time))
+
+if args["--ases"]:
+   commands.append(annotate_ases(dataset_time))
+
+if args["--hostnames"]:
+   commands.append(annotate_hostnames())
+
+if args["--ixps"]:
+   commands.append(annotate_ixps(dataset_time))
+
+if g_debug:
+   print(commands, file=sys.stderr)
+
+#---------------------------------------------------------------------------
+
+tf = tempfile.NamedTemporaryFile(mode="w", prefix="annotate-",
+                                 dir=g_tmpdir, delete=False)
+tf.close()
+
+p = pipes.Template()
+for c in commands:
+   p.append(c, "--")
+
+p.debug(True)
+p.copy(g_file, tf.name)
+
+outpath = f"{g_outdir}/{g_task_id}_{g_step_index}.out"
+shutil.move(tf.name, outpath)
+os.chmod(outpath, 0o664)  # tempfile was created with mode 0o600
+
+rcode = 0
+sys.exit(rcode)

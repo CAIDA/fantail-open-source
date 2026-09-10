@@ -1,0 +1,91 @@
+#!/usr/bin/env ruby
+
+#############################################################################
+## Reads the output of compute-data-dates and generates month-granularity
+## data.
+##
+#############################################################################
+
+require 'rubygems'
+require 'ostruct'
+require 'optparse'
+
+$options = OpenStruct.new
+
+opts = OptionParser.new
+
+opts.on("--json", TrueClass, "generate JSON output") do |v|
+  $options.json = v
+end
+
+opts.on("-v", "--[no-]verbose", TrueClass, "show detailed progress") do |v|
+  $options.verbose = v
+end
+
+begin
+  ARGV.replace opts.parse(*ARGV)
+rescue OptionParser::ParseError
+  $stderr.puts "ERROR: " + $!
+  $stderr.puts opts
+  exit 1
+end
+
+#============================================================================
+
+def same_or_next(d1, d2)
+  return true if d1 == d2
+
+  d1n = d1.to_i
+  d2n = d2.to_i
+  return true if d2n == d1n + 1
+
+  return d1n % 100 == 12 && d2n % 100 == 1 && d1n + 100 == d2n + 11
+end
+
+#############################################################################
+# MAIN
+#############################################################################
+
+if $options.json
+  print "{"
+end
+
+first_element = true
+
+ARGF.each do |line|
+  line.chomp!
+  monitor, start_end, date_ranges = line.split
+
+  start_end = start_end.split(":").map { |x| x[0..5] }.join(":")
+
+  month_ranges = []
+  date_ranges.split(",").map { |range|
+    r = range.split("-").map { |x| x[0..5] }
+    r[1] = r[0] if r.length == 1
+    r
+  }.each do |range|
+    last_range = month_ranges[-1]
+    if last_range
+      if same_or_next(last_range[1], range[0])
+        last_range[1] = range[1]
+      else
+        month_ranges << range
+      end
+    else
+      month_ranges << range
+    end
+  end
+
+  if $options.json
+    print "," unless first_element
+    first_element = false
+    printf '"%s": %p', monitor, month_ranges
+  else
+    printf("%s %s %s\n", monitor, start_end,
+           (month_ranges.map { |a, b| a == b ? a : a + "-" + b }.join(",")))
+  end
+end
+
+if $options.json
+  puts "}"
+end

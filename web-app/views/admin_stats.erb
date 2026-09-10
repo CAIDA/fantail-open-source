@@ -1,0 +1,149 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Admin - FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    table.list {
+      white-space: nowrap;
+      border-top: hidden;
+      border-left: hidden;
+      border-right: hidden;
+      border-collapse:collapse;
+      margin: 20px;
+    }
+
+    caption {
+      font-style: italic;
+    }
+
+    table.list td {
+      text-align: center;
+      padding: 5px 10px 5px 10px;
+      border-top: 2px solid #DDD3FF; /* 9081c6; */
+      border-bottom: 2px solid #DDD3FF; /* 9081c6; */
+      border-left: 2px solid #DDD3FF; /* 9081c6; */
+      border-right: 2px solid #DDD3FF; /* 9081c6; */
+    }
+
+    table.list td.status {
+      white-space: normal;
+      width: 20em;
+    }
+
+    table.list td.error {
+      color: red;
+      font-weight:bold;
+      white-space: normal;
+      width: 40em;
+    }
+
+    td.label {
+      font-weight: bold;
+      text-align: right;
+    }
+
+    td.value {
+      text-align: right;
+    }
+
+    tr.odd td {
+      background-color: #F5F5F5;
+    }
+
+    tr.even td {
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <%= erb :_navigation_bar_admin_top %>
+
+  <h1>User Stats</h1>
+
+  <table style="border-top: 2px solid #DDD3FF; margin: 20px">
+  <caption>Accounts</caption>
+  <tr>
+    <td class="label">Total Users:</td>
+    <td class="value"><%= @active_user_count + @pending_user_count %></td>
+  </tr>
+  <tr>
+    <td class="label">Active Users:</td>
+    <td class="value"><%= @active_user_count %></td>
+  </tr>
+  <tr>
+    <td class="label">Pending Users:</td>
+    <td class="value"><%= @pending_user_count %></td>
+  </tr>
+  </table>
+
+
+  <table class="list">
+  <caption>Account Feature Histogram</caption>
+  <tr>
+    <th>Rank</th>
+    <th>Feature</th>
+    <th>User Count</th>
+  </tr>
+  <%   @feature_histogram.sort_by { |x| -x[1] }.each_with_index do |feature_count, index| %>
+  <%     row_class = (index % 2 == 0 ? "even" : "odd") %>
+  <tr class="<%= @row_class %>">
+    <td><%= index + 1 %></td>
+    <td><%= feature_count[0] %></td>
+    <td><%= feature_count[1] %></td>
+  </tr>
+  <%   end %>
+  </table>
+
+  <table class="list">
+  <caption>Last Logins</caption>
+  <tr>
+    <th>Rank</th>
+    <th>Username</th>
+    <th>Date</th>
+  </tr>
+  <%   @last_logins.each_with_index do |row, index| %>
+  <%     username, last_login = row %>
+  <%     row_class = (index % 2 == 0 ? "even" : "odd") %>
+  <tr class="<%= @row_class %>">
+    <td><%= index + 1 %></td>
+    <td><%= username %></td>
+    <td><%= Time.at(last_login).gmtime.to_s %></td>
+  </tr>
+  <%   end %>
+  </table>
+
+
+
+  <h1>Queries</h1>
+
+  <p>Users ranked by query count (total: <%= @total_queries %>) in descending order.</p>
+
+  <% if @query_counts.empty? %>
+  <p><b>No completed queries.</b></p>
+  <% else %>
+  <table class="list">
+  <tr>
+    <th>Rank</th>
+    <th>Username</th>
+    <th>Count</th>
+  </tr>
+  <%   @query_counts.each_with_index do |row,index| %>
+  <%     row_class = (index % 2 == 0 ? "even" : "odd") %>
+  <tr class="<%= @row_class %>">
+    <td><%= index + 1 %></td>
+    <td><%= row[0] %></td>
+    <td><%= row[1] %></td>
+  </tr>
+  <%   end %>
+  <% end %>
+  </table>
+
+
+  <%= erb :_navigation_bar_admin_bottom %>
+  <%= erb :_footer %>
+</body>
+</html>

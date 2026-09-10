@@ -1,0 +1,62 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    div.action {
+      font-size: 150%;
+      font-weight: bold;
+    }
+
+    a.subaction {
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="page-container">
+  <%= erb :_navigation_bar_top %>
+  <div class="container">
+  <h1>FANTAIL</h1>
+
+  <%= styled_flash %>
+
+  <div style="margin-bottom: 2rem">
+  Welcome to FANTAIL, a comprehensive topology query system designed to search vast archives of raw
+  Internet end-to-end path (traceroute) measurement data. The overarching goal of FANTAIL is to
+  facilitate a wide range of research areas within the field of Computer and Information Science and
+  Engineering (CISE) that heavily depend on the emerging sub-discipline of Internet cartography. To learn
+  more, see <a href="/about">Fantail's About page</a>.
+  </div>
+
+  <div class="action">Query Ark Traces</div>
+  <div>Make new queries</div>
+  <ul>
+    <li><a class="subaction" href="/query-trace">Query traceroute paths</a></li>
+    <li><a class="subaction" href="/execute-recipe">Execute analysis recipe</a></li>
+  </ul>
+
+  <div>View results</div>
+  <ul>
+    <li><a class="subaction" href="/list-unfinished/queries">View unfinished queries</a></li>
+    <li><a class="subaction" href="/list-completed/queries">View completed queries</a></li>
+  </ul>
+
+  <% if @features.include?("admin") %>
+  <div class="action">System Administration</div>
+  <ul>
+  <li><a class="subaction" href="/admin">Admin</a></li>
+  </ul>
+  <% end %>
+  <%= erb :_funding %>
+  </div>
+
+  <%= erb :_footer %>
+  </div>
+  </div>
+</body>
+</html>

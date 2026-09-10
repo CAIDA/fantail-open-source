@@ -1,0 +1,120 @@
+#!/usr/bin/env ruby
+
+#############################################################################
+## Reads a list of activity-named warts file names (with an optional
+## directory name) and outputs a sorted list of date ranges (at day
+## granularity) in which each monitor had data.
+##
+## Output format:
+##
+##   <monitor> <start_date>:<end_date> <date_ranges>
+##
+## where 
+##
+##  * <start_date>:<end_date> is the earliest and latest dates in
+##    <date_ranges>, and
+##
+##  * <date_ranges> is a comma-separated sorted list of date ranges,
+##    where each range is <start>-<end> if start != end, or <date> if
+##    a range consists of a single date.
+##
+#############################################################################
+
+require 'rubygems'
+require 'ostruct'
+require 'optparse'
+
+$options = OpenStruct.new
+
+opts = OptionParser.new
+
+opts.on("-v", "--[no-]verbose", TrueClass, "show detailed progress") do |v|
+  $options.verbose = v
+end
+
+begin
+  ARGV.replace opts.parse(*ARGV)
+rescue OptionParser::ParseError
+  $stderr.puts "ERROR: " + $!
+  $stderr.puts opts
+  exit 1
+end
+
+#============================================================================
+
+# Converts a sorted list of dates in which a monitor had data to a sorted
+# list of date ranges, where each range represents a continguous range of
+# days in which data exists (an isolated date D is represented as the range
+# [D, D]).
+def make_date_ranges(dates)
+  timestamps = dates.map { |date|
+    date =~ /^(\d{4})(\d{2})(\d{2})$/
+    year, month, day = $1.to_i, $2.to_i, $3.to_i
+    Time.gm(year, month, day, 0, 0, 0, 0).to_i
+  }
+
+  ranges = [ [ timestamps[0], timestamps[0] ] ]
+  timestamps[1..-1].each do |timestamp|
+    if timestamp - ranges[-1][1] <= 86400
+      ranges[-1][1] = timestamp
+    else
+      ranges << [ timestamp, timestamp ]
+    end
+  end
+
+  ranges.map do |range|
+    [ timestamp_to_s(range[0]), timestamp_to_s(range[1]) ]
+  end    
+end
+
+def timestamp_to_s(timestamp)
+  Time.at(timestamp).gmtime.strftime("%Y%m%d")
+end
+
+
+#############################################################################
+# MAIN
+#############################################################################
+
+# daily.l7.t1.c001252.20110102.mnl-ph.warts.gz
+DAILY1_RE = /^daily\.l(\d+)\.t(\d+)\.c(\d+)\.(\d{8})\.([^.]+)\.warts(?:\.gz)?$/
+
+# example-vp.example-activity.c010181.20220727.warts.gz
+DAILY2_RE = /^([^.]+)\.([^.]+)\.c(\d+)\.(\d{8})\.warts(?:\.gz)?$/
+
+# monitor => [ dates ]
+monitor_dates = Hash.new { |h,k| h[k] = [] }  # monitor => [ dates ]
+
+ARGF.each do |line|
+  line.chomp!
+  filename = File.basename line
+  case filename
+  when DAILY1_RE
+    _list, _team, _cycle, date, monitor = $~.captures
+
+  when DAILY2_RE
+    monitor, _activity, _cycle, date = $~.captures
+
+  else
+    $stderr.puts "ERROR: malformed daily filename '#{filename}'"
+    exit 1
+  end
+
+  monitor_dates[monitor] << date
+end
+
+# monitor => [ ranges ]
+monitor_ranges = monitor_dates.transform_values { |dates|
+  make_date_ranges dates.sort.uniq
+}
+
+monitor_ranges.sort.each do |monitor, ranges|
+  start_end = ranges[0][0] + ":" + ranges[-1][-1]
+
+  all_ranges = ranges.map { |range|
+    start_date, end_date = range
+    start_date == end_date ? start_date : start_date + "-" + end_date
+  }.join(",")
+
+  printf "%s %s %s\n", monitor, start_end, all_ranges
+end

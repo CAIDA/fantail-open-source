@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+
+## Output format:
+##
+##   <vp=addr> <count> <min> <max> <avg> <stddev> <25th> <50th> <75th> <95th>
+##   <MONITOR>=192.0.2.1,6741,144.686,809.482,164.122,20.135,152.469,157.417,175.264,191.777
+##
+## where <count> is the number of RTT samples for the given <vp=addr>.
+##
+## NOTES:
+##
+##    * If <count> is 1, then we set <stddev> and all percentile values to
+##      0.0, since these computations require at least two values.
+##
+##    * Warning: statistics.quantiles doesn't work as expected when the number
+##      of samples is less than the argument n (the number of intervals).
+##
+##        >>> statistics.quantiles([1,2], n=4)
+##        [0.75, 1.5, 2.25]
+
+import statistics
+import sys
+
+def compute_stats(addr, rtts):
+   if len(rtts) == 1:
+      rtt = rtts[0]
+      print(addr, 1, rtt, rtt, rtt, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+   else:
+      count = 0
+      min_rtt = None
+      max_rtt = None
+      sum_ = 0.0
+
+      for rtt in rtts:
+         count += 1
+         sum_ += rtt
+         if min_rtt is None or rtt < min_rtt: min_rtt = rtt
+         if max_rtt is None or rtt > max_rtt: max_rtt = rtt
+
+      avg = round(sum_ / count, 3)
+      stddev = round(statistics.stdev(rtts), 3)
+      quartiles = [round(x, 3) for x in statistics.quantiles(rtts, n=4)]
+      percentile_95th = round(statistics.quantiles(rtts, n=20)[-1], 3)
+
+      print(addr, count, min_rtt, max_rtt, avg, stddev,
+            quartiles[0], quartiles[1], quartiles[2], percentile_95th)
+
+
+#----------------------------------------------------------------------------
+
+current = None
+rtts = []
+
+for line in sys.stdin:
+   fields = line.split()
+   addr = fields[0]
+   rtt = float(fields[1])
+
+   if addr == current:
+      rtts.append(rtt)
+   else:
+      if current is not None:
+         compute_stats(current, rtts)
+
+      current = addr
+      rtts.clear()
+      rtts.append(rtt)
+
+
+if current is not None:
+   compute_stats(current, rtts)

@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+
+#############################################################################
+## Queries trace data stored in Elasticsearch.
+##
+#############################################################################
+
+"""Topology Data Query Tool
+
+Usage:
+  fantail (addr | dest | neigh) [options] TARGET ...
+  fantail (-h | --help)
+  fantail --version
+
+Options:
+  -q            Query index only (don't fetch/print matching traces).
+  -l NUM        Limit number of traces retrieved and printed.
+  -t TIMERANGE  Time range to search.
+  --pathlen LENRANGE  IP path length range to search.
+  --destrtt RTTRANGE  Destination RTT (ms) range to search.
+  --stop-reason REASON  Only match traces with the given stop reason.
+  -A            Annotate output paths with matching target prefixes.
+  -F FORMAT     Print traces in (dump=sc_analysis_dump,json,human) format.
+  -Q            Print the raw Elasticsearch query string, then exit.
+  -m NAME       Comma-separated list of monitors to search [default: *].
+  -s SERVER     Hostname/IP address of Elasticsearch server.
+  --timeout SECS  Elasticsearch connection timeout in secs [default: 300].
+  --prefix STR  Index name prefix [default: traces.].
+  --debug       Print additional debugging information.
+  -h --help     Show this screen.
+  --version     Show version.
+
+Specifying -t TIMERANGE:
+  DATE          # time == DATE
+  DATE,         # time >= DATE
+  DATE1,DATE2   # DATE1 <= time < DATE2
+  ,DATE         # time < DATE
+
+  Examples:
+
+  1430443968
+  1430443968,
+  1430443968,1430443969
+  2015
+  2015-01
+  2015-01-02
+  "2015-01-02 03:04:05"   # must specify all or none of HH:MM:SS
+  ,2015-01
+  2015-01-02,1430443968
+  2015-01-02,3w2d15h10s  # end = start + 3 weeks + 2 days + 15 hours + 10s
+
+Specifying --pathlen LENRANGE:
+  NUM          # pathlen == NUM
+  NUM,         # pathlen >= NUM
+  NUM1,NUM2    # NUM1 <= pathlen <= NUM2
+  ,NUM2        # pathlen <= NUM
+
+Stop reasons include NONE, COMPLETED, UNREACH, ICMP, LOOP, GAPLIMIT,
+ERROR, HOPLIMIT, GSS, and HALTED.
+"""
+
+import os
+import sys
+import struct
+import socket
+import time
+import collections
+
+from docopt import docopt
+from elasticsearch_dsl import connections, Search, Q
+import radix
+
+from fantail_util import *
+
+args = docopt(__doc__, version='0.1')
+
+g_query_only = args["-q"]
+g_print_query_only = args["-Q"]
+g_annotate_paths = args["-A"]
+
+g_monitor = args["-m"] or "*"
+g_server = args["-s"] or os.environ.get("FANTAIL_ES_SERVER", None) or \
+           "localhost"
+g_prefix = args["--prefix"]
+g_debug = args["--debug"]
+g_targets = args["TARGET"]
+
+g_print_format = args["-F"]
+if g_print_format is None:
+   g_print_format = "human"
+elif g_print_format not in ["human", "dump", "json"]:
+   print("ERROR: -F argument must be human, dump, or json", file=sys.stderr)
+   sys.exit(1)
+
+#----------------------------------------------------------------------------
+
+try:
+   g_print_limit = int(args["-l"]) if args["-l"] else 0
+   if g_print_limit < 0: raise RuntimeError
+except:
+   print("ERROR: -l argument must be a number >= 0", file=sys.stderr)
+   sys.exit(1)
+
+#----------------------------------------------------------------------------
+
+try:
+   g_timeout = int(args["--timeout"]) if args["--timeout"] else 300
+   if g_timeout <= 0: raise RuntimeError
+except:
+   print("ERROR: --timeout argument must be a number > 0", file=sys.stderr)
+   sys.exit(1)
+
+#----------------------------------------------------------------------------
+
+if args["-t"]:
+   try:
+      g_timestamp = parse_time_range(args["-t"])
+   except ParseError as e:
+      print(f"ERROR: invalid -t argument: {e}", file=sys.stderr)
+      sys.exit(1)
+
+else:
+   g_timestamp = [None, None]
+
+if g_debug:
+   s = ", ".join(["{}/{:08x}".format(x, x or 0) for x in g_timestamp])
+   print("start_time, end_time = {}".format(s))
+
+#----------------------------------------------------------------------------
+
+if args["--pathlen"]:
+   try:
+      g_pathlen = parse_num_range(args["--pathlen"], int)
+   except ParseError as e:
+      print(f"ERROR: invalid --pathlen argument: {e} ", file=sys.stderr)
+      sys.exit(1)
+
+else:
+   g_pathlen = [None, None]
+
+#----------------------------------------------------------------------------
+
+if args["--destrtt"]:
+   try:
+      g_destrtt = parse_num_range(args["--destrtt"], float)
+   except ParseError as e:
+      print(f"ERROR: invalid --destrtt argument: {e} ", file=sys.stderr)
+      sys.exit(1)
+
+else:
+   g_destrtt = [None, None]
+
+#----------------------------------------------------------------------------
+
+stop_reason_re = re.compile(r'^[_a-zA-Z0-9]+$')
+
+g_stop_reason = args["--stop-reason"]
+if g_stop_reason is not None:
+   m = stop_reason_re.match(g_stop_reason)
+   if m is None:
+      print("ERROR: --stop-reason argument must be an identifier",
+            file=sys.stderr)
+      sys.exit(1)
+
+#----------------------------------------------------------------------------
+
+updated_targets = []
+
+for group in g_targets:
+   if group[0] == "@":
+      targets = []
+      with open(group[1:], "r") as f:
+         for line in f:
+            line = line.strip()
+            addr, _len = parse_prefix(line)
+            if addr:
+               targets.append(line)
+            else:
+               print(f"ERROR: invalid address/prefix '{line}' in '{group[1:]}'",
+                     file=sys.stderr)
+               sys.exit(1)               
+
+   else:
+      targets = group.split(",")
+
+   updated_targets.append(targets)
+
+g_targets = updated_targets
+
+
+#----------------------------------------------------------------------------
+
+# Note: We assume g_targets has been checked for valid addresses/prefixes
+#       by here.
+g_radix = None
+if g_annotate_paths:
+   g_radix = radix.Radix()
+
+   # XXX handle duplicate/nested targets/prefixes
+   for index, targets in enumerate(g_targets):
+      for target in targets:
+         if g_radix.search_best(target):
+            continue
+         else:
+            rnode = g_radix.add(target)
+            rnode.data["index"] = index
+
+#----------------------------------------------------------------------------
+
+if args["addr"] or args["dest"]:
+   if len(g_targets) != 1:
+      print("ERROR: need exactly one target group for "\
+            "'addr' or 'dest' command", file=sys.stderr)
+      sys.exit(1)
+
+elif args["neigh"]:
+   if len(g_targets) < 2:
+      print("ERROR: need two or more target groups for "\
+            "'neigh' command", file=sys.stderr)
+      sys.exit(1)
+
+else: assert(False)
+
+
+#===========================================================================
+
+def create_target_query(field_name):
+   must_clauses = []
+   add_range_clause(must_clauses, g_timestamp, "timestamp")
+   add_range_clause(must_clauses, g_pathlen, "path_len")
+   add_range_clause(must_clauses, g_destrtt, "dest_rtt_ms")
+
+   if g_stop_reason is not None:
+      must_clauses.append({"term": {"stop_reason": g_stop_reason}})
+
+   for group in g_targets:
+      must_clauses.append({"terms": {field_name: group}})
+
+   # index names are in the form: traces.<monitor>.<year>
+   if g_monitor == "*":
+      index_name = g_prefix + "*"
+   else:
+      index_name = ",".join(map(lambda m: g_prefix + m + ".*",
+                                g_monitor.split(",")))
+
+   # Note: We can't use Search.params(size=g_print_limit) because we do
+   #       Search.scan() later, and scan() takes over the 'size' parameter
+   #       for its own use, ignoring any user-provided value.
+   s = Search(index=index_name).query("bool", must=must_clauses)
+
+   if g_debug or g_print_query_only:
+      print(json.dumps(s.to_dict()))
+      if g_print_query_only:
+         sys.exit(0)
+
+   return s
+
+
+def add_range_clause(clauses, values, field):
+   params = {}
+   start, end = values
+   if start is not None: params["gte"] = start
+   if end is not None:   params["lte"] = end
+
+   if len(params) > 0:
+      clauses.append({"range": {field: params}})
+
+
+#===========================================================================
+# 'addr' or 'dest' query
+#===========================================================================
+
+def query_addr_or_dest(field_name):
+   s = create_target_query(field_name)
+
+   if g_query_only:
+      count = s.count()
+      print(count, "matching trace(s).", file=sys.stderr)
+   else:
+      n = 0
+      for h in s.scan():
+         print_trace_in_given_format(h)
+         n += 1
+         if g_print_limit > 0 and n >= g_print_limit:
+            break
+
+      if n == 0:
+         print("No matching traces.", file=sys.stderr)
+
+
+   #------------------------------------------------------------------------
+   # XXX In what situations is s.execute() better to use than s.scan()?
+   # if False:
+   #    if g_print_limit > 0:
+   #       s = s.params(size=g_print_limit)
+
+   #    response = s.execute()
+   #    if not response.success():
+   #       print("ERROR: query failed: {!r}".format(response), file=sys.stderr)
+   #       exit(1)
+
+   #    total = response.hits.total.value
+   #    print((total if total > 0 else "No"), "matching trace(s).",
+   #          file=sys.stderr)
+
+   #    for h in response:
+   #       print_trace_in_given_format(h)
+
+
+#===========================================================================
+# 'neigh' query
+#===========================================================================
+
+def query_neigh():
+   s = create_target_query("hop_addrs")
+
+   if g_query_only:
+      count = s.count()
+      print(count, "matching trace(s).", file=sys.stderr)
+   else:
+      n = 0
+      for h in s.scan():
+         print_trace_in_given_format(h)
+         n += 1
+         if g_print_limit > 0 and n >= g_print_limit:
+            break
+
+      if n == 0:
+         print("No matching traces.", file=sys.stderr)
+
+
+#===========================================================================
+
+def print_trace_in_given_format(hit):
+   if g_print_format == "human":
+      print_trace(hit, g_radix)
+   elif g_print_format == "dump":
+      print_trace(hit, g_radix)  # XXX print some more low-level data
+   elif g_print_format == "json":
+      print_trace_fantail_json(hit, g_radix, g_debug)
+   else: raise RuntimeError
+
+
+def print_trace_fantail_json(hit, radix=None, pretty_print=False):
+   trace_dict = hit.to_dict()
+
+   if radix:
+      for hop in trace_dict["hops"]:
+         rnode = radix.search_best(hop["addr"])
+         if rnode:
+            hop["match"] = {"target": rnode.prefix,
+                            "group": rnode.data["index"] + 1}
+
+   if pretty_print:
+      trace_json = json.dumps(trace_dict, indent=4, separators=(',', ': '))
+   else:
+      trace_json = json.dumps(trace_dict, separators=(',',':'))
+
+   print(trace_json)
+
+
+#===========================================================================
+# MAIN
+#===========================================================================
+
+connections.create_connection(hosts=[f"http://{g_server}:9200"], timeout=g_timeout)
+
+if args["addr"]:     query_addr_or_dest("hop_addrs")
+elif args["dest"]:   query_addr_or_dest("dest_addr")
+elif args["neigh"]:  query_neigh()
+else: assert(False)

@@ -1,0 +1,9 @@
+## Starts up processes needed for FANTAIL.
+## Run as user <DEPLOY_USER> on <PRODUCTION_HOST>.
+
+name: fantail
+root: /opt/fantail/web-app
+
+windows:
+  - result-handler: bundle exec bin/result-handler --host <REDIS_HOST> -v
+  - bash - general:

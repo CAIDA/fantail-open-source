@@ -1,0 +1,98 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Login to FANTAIL</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    table#login {
+      margin-left: 20px;
+      padding: 15px;
+      border: 2px solid #AAAAAA;
+    }
+
+    table#login td {
+      margin: 5px;
+    }
+
+    table#login td.label {
+      font-weight: bold;
+      text-align: right;
+    }
+
+    table#login td.submit {
+      text-align: center;
+    }
+
+    input {
+      font-family: sans-serif;
+      font-size: 125%;
+    }
+
+    div.caida_login {
+      margin-top: 20px;
+      margin-left: 20px;
+      padding: 15px;
+      border: 4px solid #40C040;
+      width: 400px;
+    }
+
+    div.caida_submit {
+      margin-top: 20px;
+      text-align: center;
+    }
+  </style>
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+  <link rel="manifest" href="/site.webmanifest">
+</head>
+<body>
+  <div style="display: flex; align-items: baseline;">
+    <img src="/fantail-icon.png" style="vertical-align: middle; width:50px;float:left;">
+    <h1>FANTAIL</h1>
+  </div>
+
+  <p>The <a href="https://www.caida.org/projects/fantail/">FANTAIL system</a> aims to enable discovery of the full potential value of massive raw Internet end-to-end path measurement data sets.</p>
+
+  <p>FANTAIL is still in development, but users can request access to help test the system by emailing &lt;SUPPORT_EMAIL&gt;</p>
+
+  <%= styled_flash %>
+
+  <form method='POST' action='/login'>
+  <table id='login'>
+    <tr>
+    <td class='label'><label for='username'>Username:</label></td>
+    <td><input id='username' type='text' name='name' size='20' maxlength='40'/></td>
+    </tr>
+    <tr>
+    <td class='label'><label for='password'>Password:</label></td>
+    <td><input id='password' name='password' type='password' size='20' maxlength='40'/></td>
+    </tr>
+    <tr>
+    <td class='submit' colspan="2">
+    <input type='submit' value='Login'/>
+    </td>
+    </tr>
+  </table>
+  </form>
+
+  <% if @trusted_host %>
+  <div class='caida_login'>
+    You may also login with the <b>public shared account</b> when connecting from
+    <%= @trusted_host %> in the trusted network.
+    <div class='caida_submit'>
+      <form method='POST' action='/login-shared'>
+        <input type='submit' value='Login with shared account'/>
+      </form>
+    </div>
+  </div>
+  <% end %>
+
+ <%= erb :_funding %>
+ <%= erb :_footer %>
+
+</body>
+</html>

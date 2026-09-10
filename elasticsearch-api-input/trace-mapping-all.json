@@ -1,0 +1,48 @@
+{
+    "mappings": {
+	"properties": {
+	    "version": { "type": "object", "enabled": false },
+	    "type": { "type": "object", "enabled": false },
+	    "userid": { "type": "object", "enabled": false },
+	    "method": { "type": "object", "enabled": false },
+	    "src": { "type": "ip" },
+	    "dst": { "type": "ip" },
+	    "icmp_sum": { "type": "object", "enabled": false },
+	    "stop_reason": { "type": "keyword" },
+	    "stop_data": { "type": "integer" },
+	    "start": {
+		"properties": {
+		    "sec": { "type": "long" },
+		    "usec": { "type": "integer" },
+		    "ftime": { "type": "object", "enabled": false }
+		}
+	    },
+	    "hop_count": { "type": "short" },
+	    "attempts": { "type": "object", "enabled": false },
+	    "hoplimit": { "type": "object", "enabled": false },
+	    "firsthop": { "type": "object", "enabled": false },
+	    "wait": { "type": "object", "enabled": false },
+	    "wait_probe": { "type": "object", "enabled": false },
+	    "tos": { "type": "object", "enabled": false },
+	    "probe_size": { "type": "object", "enabled": false },
+	    "hops": {
+		"properties": {	    
+		    "addr": { "type": "ip" },
+		    "probe_ttl": { "type": "object", "enabled": false },
+		    "probe_id": { "type": "object", "enabled": false },
+		    "probe_size": { "type": "object", "enabled": false },
+		    "rtt": { "type": "float" },
+		    "reply_ttl": { "type": "object", "enabled": false },
+		    "reply_tos": { "type": "object", "enabled": false },
+		    "reply_size": { "type": "object", "enabled": false },
+		    "reply_ipid": { "type": "object", "enabled": false },
+		    "icmp_type": { "type": "byte" },
+		    "icmp_code": { "type": "byte" },
+		    "icmp_q_ttl": { "type": "object", "enabled": false },
+		    "icmp_q_ipl": { "type": "object", "enabled": false },
+		    "icmp_q_tos": { "type": "object", "enabled": false }
+		}
+	    }
+	}
+    }
+}

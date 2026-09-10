@@ -1,0 +1,13 @@
+  <tr class="<%= @row_class %>">
+    <td><%= @row_date %></td>
+    <td>
+    <% if @row[:status] == "success" %>
+       <a href="/view-query?result_id=<%= @row[:result_id] %>">
+    <% else %>
+       <a href="/query-trace?<%= @row[:form_vars] %>">
+    <% end %>
+    <%= erb :_trace_query_description %>
+       </a>
+    </td>
+    <td class="status"><%= escape_html(@row[:status]) %></td>
+  </tr>

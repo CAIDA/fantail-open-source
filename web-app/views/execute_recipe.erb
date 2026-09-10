@@ -1,0 +1,310 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+   "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Query Historical Data - Traceroute Paths</title>
+  <link rel="stylesheet" type="text/css" href="/base.css"/>
+  <link rel="stylesheet" type="text/css" href="/org-info.css"/>
+  <style type="text/css">
+    div.form {
+      margin-left: 20px;
+      margin-right: 20px;
+      margin-top: 20px;
+    }
+
+    fieldset legend {
+      font-size: 125%;
+    }
+
+    input {
+      font-family: sans-serif;
+      font-size: 100%;
+    }
+    .help-mode .help-text {
+      display: block;
+      background-color: oldlace;
+      padding: 0.5rem;
+      border-radius: 0.5rem;
+    }
+    .help-text {
+      font-size: 80%;
+      display: none
+    }
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 60px;
+      height: 34px;
+    }
+
+    .switch input { 
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: #ccc;
+      -webkit-transition: .4s;
+      transition: .4s;
+    }
+
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 20px;
+      width: 20px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      -webkit-transition: .4s;
+      transition: .4s;
+    }
+
+    input:checked + .slider {
+      background-color: #F7D99F;
+    }
+
+    input:focus + .slider {
+      box-shadow: 0 0 1px #F7D99F;
+    }
+
+    input:checked + .slider:before {
+      -webkit-transform: translateX(20px);
+      -ms-transform: translateX(20px);
+      transform: translateX(20px);
+    }
+
+    /* Rounded sliders */
+    .slider.round {
+      border-radius: 34px;
+      height: 28px;
+      width: 50px;
+    }
+
+    .slider.round:before {
+      border-radius: 50%;
+    }
+  </style>
+
+  <script src="preset.js"></script>
+  <script src="chart.min.js"></script>
+  <script src="chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="cctlds.js"></script>
+  <script src="vp-avail.js"></script>
+  <script src="vp-metadata.js"></script>
+  <script src="vp-selection-fns.js"></script>
+  <script>
+    function toggleHelp() {
+      var element = document.body;
+      element.classList.toggle("help-mode");
+    }
+  </script>
+</head>
+<body onload="populate('query-form');">
+  <%= erb :_navigation_bar_top %>
+  <noscript><div class="nojavascript">Enable JavaScript for full functionality.</div></noscript>
+
+  <div class="container">
+  <h1>Execute Analysis Recipe</h1>
+
+  <%= styled_flash %>
+  <div style="display: flex; justify-content: space-between; align-items: baseline">
+    <div>
+      Please refer to the <a href="https://www.caida.org/projects/fantail/docs/">API documentation</a> for more details.
+    </div>
+    <div style="display: flex; align-items: center">
+      Help&nbsp;
+      <label class="switch">
+        <input type="checkbox" onclick="toggleHelp()">
+        <span class="slider round"></span>
+      </label>
+    </div>
+  </div>
+  <!--<details>
+    <summary>Intro to using recipes</summary>
+<pre>
+(1) select VP (optional)  [Or set of VPs that match an attribute: country, org type]
+	within column = OR, e.g., Asia OR North America.
+	across column = AND, e.g., Europe AND research
+
+(then FANTAIL will pop up the number of VPs that match that selection)
+
+(2) click on "Show data availability" (optional)
+	-> get visual depiction of what months have data from selected VPs
+
+(3) Fill in start date and end date.
+
+(4) Specify target AS number
+
+(5) Specify data processing "task" to execute on data. (Required for recipes)
+	(provide 1-2 sentence explanation for each, per proposal if possible)
+
+	AS peering links: uses AS assignment data set (link to that data set)
+	router-level graph: uses ITDK router-level graph (link to that data set page)
+</pre>
+  </details>-->
+
+  <div class='form'>
+  <form id='query-form' method='POST' action='/execute-recipe'>
+
+        <fieldset>
+      <legend>Vantage Points</legend>
+      <div class="help-text">
+        (optional) Select VP or set of VPs that match an attribute (continent, country, org type)
+        <ul>
+          <li>within column = OR, e.g., Asia OR North America </li>
+          <li>across column = AND, e.g., Europe AND research</li>
+        </ul>
+        FANTAIL will populate the number of VPs that match that selection.
+      </div>
+
+      <br/>
+<div style='display: flex; flex-direction: row'>
+  <div style='display: flex; flex-direction: column'>
+      <label for='continent' style='align-self: center'>Continent</label>
+      <select id='continent' name='continent[]' size="8" multiple="multiple" onchange='findSelectedVPs()'>
+      </select>
+      <button type="button" onclick='clearSelectedOptions("continent"); findSelectedVPs()'>Clear</button>
+  </div>
+  <div style='display: flex; flex-direction: column'>
+    <label for='country' style='align-self: center'>Country</label>
+      <select id='country' name='country[]' size="8"  multiple="multiple" onchange='findSelectedVPs()'>
+      </select>
+      <button type="button" onclick='clearSelectedOptions("country"); findSelectedVPs()'>Clear</button>
+  </div>
+  <div style='display: flex; flex-direction: column'>
+    <label for='orgtype' style='align-self: center'>Org Type</label>
+      <select id='orgtype' name='orgtype[]' size="8" multiple="multiple" onchange='findSelectedVPs()'>
+      </select>
+      <button type="button" onclick='clearSelectedOptions("orgtype"); findSelectedVPs()'>Clear</button>
+  </div>
+  <div id='output'></div>
+</div>
+<div style="display: flex; justify-content: start; align-items: center">
+    <button type="button" onclick='showDataAvail()'>Show Data Availability</button>
+    <div class="help-text" style="margin-left: 1rem;">
+      (optional) displays a time series of data availability from selected VPs
+    </div>
+</div>
+<div id='data_avail' style='visibility: hidden; display: flex; flex-direction: column'>
+  <canvas id='data_avail_canvas' width='600px' height='125px' style='align-self: center'></canvas>
+  <div style='align-self: center'>
+    <span>Change Date Range:&nbsp;&nbsp;&nbsp;</span>
+    <span>
+      <label for='min_year'>Min:</label>
+      <select id='min_year' onchange='onChartRangeChange("min_year")'>
+      </select>
+    </span>
+    &nbsp;&nbsp;
+    <span>
+      <label for='max_year'>Max:</label>
+      <select id='max_year' onchange='onChartRangeChange("max_year")'>
+      </select>
+    </span>
+  </div>
+</div>
+    </fieldset>
+
+    <!-- ================================================================ -->
+
+    <br/>
+    <fieldset>
+      <legend>Query</legend>
+
+      <br/>
+      <label for='start_date'>Start Date:</label>
+      <input id='start_date' type='text' name='start_date' size='10' maxlength='10'/>
+      &nbsp;&nbsp;&nbsp;
+      <label for='end_date'>End Date:</label>
+      <input id='end_date' type='text' name='end_date' size='10' maxlength='10'/>
+      <blockquote>
+      <p style="font-size: 80%;">
+	<span id="import_date_range"></span><br/><br/>
+	Dates can be <i>YYYY</i>, <i>YYYY-MM</i>, or <i>YYYY-MM-DD</i>.<br/>
+	Leave start/end (or both) blank for an open-ended range.<br/>
+	End date is exclusive.
+      </p>
+      </blockquote>
+
+      <!-- ------------------------------------------------------------ -->
+
+      <label for='target'>Target AS:</label>
+      <input id='target' type='text' name='target' size='40' maxlength='70'/>
+
+      <blockquote>
+      <p style="font-size: 80%;">
+	Example: as1234
+      </p>
+      </blockquote>
+
+    </fieldset>
+
+    <!-- ================================================================ -->
+
+    <br/>
+    <fieldset>
+      <legend>Data Processing</legend>
+
+      <span>
+      <label for='name'>Analysis Recipe:</label>
+      <select name='name'>
+        <option value=''>--select one--</option>
+        <option value='peering-links'>AS peering links</option>
+        <option value='router-graph'>router-level graph</option>
+      </select>
+      </span>
+      <br/>
+
+<!--      <blockquote>
+      <p style="font-size: 80%;">
+	<b>AS peering links</b> &#8212; extract unique AS peering links (direct and indirect) of the target AS<br/>
+	<b>router-level graph</b> &#8212; generate a router-level graph using alias resolution data of the target AS<br/>
+      </p>
+      </blockquote> -->
+
+      <div style="margin-left: 2rem">
+      <span style="font-size: 80%">
+        <b> <a href="https://www.caida.org/projects/fantail/docs/file-formats/#as-peering-links-peering-links">
+          AS peering links
+        </a></b> &#8212; extract unique AS peering links (direct and indirect) of the target AS<br/></span>
+      <span class="help-text">
+        Extracts unique AS peering links. The <b>peering-links</b> data transformation examines IP links with AS number annotations,
+        as produced by the <b>ip-links</b> transformation, and extracts unique AS peering links, which are IP links between two routers 
+        with different AS ownership.
+      </span>
+      <span style="font-size: 80%">
+        <b><a href="https://www.caida.org/projects/fantail/docs/file-formats/#router-level-graph-router-graph">
+          router-level graph
+        </a></b> &#8212; generate a router-level graph using alias resolution data of the target AS<br/>
+      </span>
+      <span class="help-text">
+        Generate a router-level graph using alias resolution data. The <b>router-graph</b> data transformation examines IP links with 
+        alias set annotations produced by the ip-links transformation, and extracts unique router links, which represent links 
+        between two alias sets (rather than between two interface addresses as in IP links).
+      </span>
+    </div>
+
+    </fieldset>
+
+    <!-- -------------------------------------------------------------- -->
+
+    <br/>
+    <input type='submit' value='Submit'/>
+    <input type='reset' value='Reset'/>
+  </form>
+  </div>
+  </div>
+
+  <%= erb :_footer %>
+
+  <script src="vp-selection-setup.js"></script>
+</body>
+</html>

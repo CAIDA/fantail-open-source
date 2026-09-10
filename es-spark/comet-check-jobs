@@ -1,0 +1,528 @@
+#!/usr/bin/env ruby
+
+#############################################################################
+## Retrieves the status of submitted/completed Comet jobs.
+##
+#############################################################################
+
+require 'json'
+require 'open3'
+require 'optparse'
+require 'ostruct'
+
+require 'amalgalite'
+require 'sshkit'
+require 'sshkit/dsl'
+include SSHKit::DSL
+
+Thread.abort_on_exception = true
+
+$options = OpenStruct.new
+$options.notify = false
+$options.user = ENV['USER'] || ENV['LOGNAME'] || ENV['USERNAME'] || ""
+$options.host = "comet.sdsc.edu"
+$options.days_ago = 4
+$options.max_attempts = 50
+$options.retry_delay = 30*60 # secs
+$options.sacct_format = "JobID%20,State%20,ExitCode,Start,Elapsed,CPUTime,MaxRSS,MaxDiskRead,MaxDiskWrite"
+$options.local_dir = "."
+$options.remote_dir = "<HPC_USER_HOME>/spark-jobs"
+$options.bindir = File.dirname($0)
+$options.state_db = "state.db"
+$options.db_port = 2101
+$options.ts_sock = "/tmp/localts.sock"
+
+opts = OptionParser.new
+
+opts.on("--[no-]notify", TrueClass,
+        "notify of job failure/success to Vela (#{$options.notify})") do |v|
+  $options.notify = v
+end
+
+opts.on("--copy-results", "Copy finished results from Comet; then exit") do |v|
+  $options.copy_results = v
+end
+
+opts.on("--check-submitted", "Check all submitted active jobs") do |v|
+  $options.check_submitted = v
+end
+
+opts.on("-j", "--job", "=ID", "target job ID") do |v|
+  $options.job = v
+end
+
+opts.on("-u", "--user", "=NAME",
+	"Comet username (#{$options.user})") do |v|
+  $options.user = v
+end
+
+opts.on("-h", "--host", "=HOSTNAME",
+	"Comet hostname (#{$options.host})") do |v|
+  $options.host = v
+end
+
+opts.on("--days-ago", "=N", Integer,
+	"job start date threshold: N days ago (#{$options.days_ago})") do |v|
+  $options.days_ago = v
+end
+
+opts.on("--max-attempts", "=N", Integer,
+	"max copy attempts (#{$options.max_attempts})") do |v|
+  $options.max_attempts = v
+end
+
+opts.on("--retry-delay", "=N", Integer,
+	"secs delay between attempts (#{$options.retry_delay})") do |v|
+  $options.retry_delay = v
+end
+
+opts.on("--local-dir", "=PATH",
+	"local data directory (#{$options.local_dir})") do |v|
+  $options.local_dir = v
+end
+
+opts.on("--remote-dir", "=PATH",
+	"remote data directory (#{$options.remote_dir})") do |v|
+  $options.remote_dir = v
+end
+
+opts.on("--bindir", "=PATH",
+	"directory containing parse-sacct (#{$options.bindir})") do |v|
+  $options.bindir = v
+end
+
+opts.on("--state-db", "=PATH",
+	"path to state database (#{$options.state_db})") do |v|
+  $options.state_db = v
+end
+
+opts.on("--db-port", "=NUM", Integer,
+	"toq interaction region portnum (#{$options.db_port})") do |v|
+  $options.db_port = v
+end
+
+opts.on("--ts-sock", "=FILE",
+	"tuple space socket (#{$options.ts_sock})") do |v|
+  $options.ts_sock = v
+end
+
+opts.on("-v", "--[no-]verbose", TrueClass,  "show detailed progress") do |v|
+  $options.verbose = v
+end
+
+begin
+  ARGV.replace opts.parse(*ARGV)
+rescue OptionParser::ParseError
+  $stderr.puts "ERROR: " + $!.to_s
+  $stderr.puts opts
+  exit 1
+end
+
+if $options.notify
+  require 'marinda'
+  $db_write = Marinda::Client.new $options.ts_sock,
+           :port => $options.db_port, :scope => :global
+end
+
+$user_host = ($options.user != "" ? $options.user + "@" : "") + $options.host
+
+$db = Amalgalite::Database.new $options.state_db, "r+"
+$db.define_busy_handler do |n| true end   # always retry on busy
+
+#===========================================================================
+
+# Whether a job state indicates
+#   * a successful completion, if "true",
+#   * a failure, if "false", or
+#   * a transient/WIP state, if "nil".
+#
+# Note: The older slurm on Comet has a slightly different set of job states
+#       than the latest slurm.
+JOB_STATE = {
+  "BOOT_FAIL" => false,
+  "CANCELLED" => false,
+  "COMPLETED" => true,
+  "COMPLETING" => nil,
+  "CONFIGURING" => nil,
+  "FAILED" => false,
+  "NODE_FAIL" => false,
+  "PENDING" => nil,
+  "RESIZING" => nil,
+  "PREEMPTED" => false,
+  "RUNNING" => nil,
+  "SPECIAL_EXIT" => nil,
+  "SUSPENDED" => nil,
+  "TIMEOUT" => false
+}
+
+
+# Slurm creates a separate job ID for each "job step".  There will be a
+# "<numbers>.batch" for the execution of the user-supplied shell script
+# (the .sb file) and a plain "<numbers>" for the whole job.  For our
+# purposes, we'll ignore the .batch job ID, since it's not clear what
+# additional information its job status provides beyond the status of the
+# whole job.
+#
+# {"JobID"=>"31298476", "State"=>"COMPLETED", "ExitCode"=>"0:0",
+#  "Start"=>"2020-02-02T18:17:59", "Elapsed"=>"00:02:28",
+#  "CPUTime"=>"00:59:12", "TotalCPU"=>"00:25.310", "MaxRSS"=>"",
+#  "MaxDiskRead"=>"", "MaxDiskWrite"=>""}
+def process_results(results)
+  mappings = load_comet_result_id_mappings()
+  results["data"].each do |job_details|
+    comet_job_id = job_details["JobID"]
+    next if comet_job_id.end_with? ".batch"
+
+    job_details_json = JSON.generate job_details
+
+    job_state = job_details["State"]
+    if job_state.start_with? "CANCELLED"  # handle "CANCELLED by 29489"
+      job_state = "CANCELLED"
+    end
+
+    if JOB_STATE.has_key? job_state
+      state = JOB_STATE[job_state]
+      if state == nil  # transient/WIP state
+        if $options.notify
+          result_id = mappings[comet_job_id]
+          $db_write.write ["TOQ-RESULT", result_id, "progress",
+                           ["spark", job_state + " on Comet"]]
+        end
+      else
+        error = state ? nil : "job failed with state " + job_state
+        update_completedjob_finished comet_job_id, job_details_json, error
+      end
+
+    else
+      $stderr.printf "INTERNAL ERROR: unknown job state %s: %p\n",
+                     job_state, job_details
+      exit 1
+    end
+  end
+end
+
+
+def copy_finished_results
+  now = Time.now.to_i
+  rows = []
+  $db.execute("SELECT j.result_id, a.*
+               FROM Job j JOIN ActiveJob a ON j.id=a.job_id
+               WHERE a.state='FINISHED'
+               ORDER BY a.timestamp").each do |row|
+    p row if $options.verbose
+
+    if row[:attempt] > 1 && now - row[:timestamp] < $options.retry_delay
+      delta = row[:timestamp] + $options.retry_delay - now
+      $stderr.printf "INFO: not ready to retry copying results of job %d; "\
+                     "%d secs to go\n", row[:job_id], delta
+      next
+    end
+
+    rows << row
+  end
+
+  rows.each do |row|
+    $stderr.printf "INFO: making attempt %d/%d at copying results of "\
+                   "job %d ...\n", row[:attempt], $options.max_attempts,
+                   row[:job_id]
+
+    result_id = row[:result_id]
+    job_id = row[:job_id]
+    comet_job_id = row[:comet_job_id]
+    command = sprintf "rsync -a %s %s:%s/%s/ %s/%s/",
+                      ($options.verbose ? "-v" : ""), $user_host,
+                      $options.remote_dir, comet_job_id,
+                      $options.local_dir, comet_job_id
+
+    $stderr.puts command
+    if system command
+      # In certain cases, the Spark job may fail but slurm says the job
+      # succeeded.  A truly successful job will have the file "_SUCCESS"
+      # in the data directory.
+      data_dir = $options.local_dir + "/" + comet_job_id
+      if File.exist?(data_dir + "/_SUCCESS")
+        local_path = combine_data_parts data_dir
+        update_completedjob_copied job_id, nil
+
+        if $options.notify
+          result_filename = result_id + ".data.gz"
+          vela_path = upload_results result_id, result_filename, local_path
+          $db_write.write ["TOQ-RESULT", result_id, "success",
+                           ["spark", vela_path]]
+        end
+      else
+        error = sprintf "data dir missing _SUCCESS"
+        $stderr.printf "INFO: %s for job ID %d, Comet job ID %s\n",
+                       error, job_id, comet_job_id
+
+        update_completedjob_false_success job_id, error
+
+        if $options.notify
+          $db_write.write ["TOQ-RESULT", result_id, "error", error]
+        end
+      end
+    else
+      # XXX rsync can fail because the source directory on Comet doesn't
+      #     exist, which in turn can happen when the job couldn't execute
+      #     properly (e.g., the specified Elasticsearch index is invalid).
+      # TODO handle this case
+
+      error = sprintf "couldn't execute %p: %p", command, $?
+      $stderr.puts "ERROR: " + error
+
+      if row[:attempt] < $options.max_attempts
+        $stderr.printf "INFO: will make attempt %d/%d at copying results of "\
+                       "job %d on %s\n", row[:attempt] + 1,
+                       $options.max_attempts, job_id,
+                       (Time.now + $options.retry_delay).to_s
+        update_activejob_attempt job_id
+      else
+        message = sprintf "reached max attempt %d at copying results of "\
+                          "job %d; aborting\n", $options.max_attempts, job_id
+        $stderr.printf "ERROR: " + message
+        update_completedjob_copied job_id, error
+        if $options.notify
+          $db_write.write ["TOQ-RESULT", result_id, "error", message]
+        end
+      end
+    end
+  end
+end
+
+
+# Output file naming conventions of different kinds of Spark jobs:
+#
+# Doing rdd.saveAsTextFile() creates files named "part-00000".
+# Doing df.write.csv() creates
+#   "part-00000-8a3f61c8-a30b-4e88-914b-000487760bf5-c000.csv".
+#
+# In both cases, the numeric portion of part-00000 increments between files.
+PART_FILE_RE = /^part-\d+(-.+)?$/
+
+def combine_data_parts(data_dir)
+  files = Dir.entries(data_dir).grep(PART_FILE_RE).sort
+  if files.empty?
+    $stderr.printf "ERROR: missing part files in " + data_dir
+    exit 1
+  end
+
+  if $options.verbose
+    $stderr.printf "INFO: joining %d files in %s: %s ...\n", files.size,
+                   data_dir, files[0..4].join(" ")
+  end
+
+  Dir.chdir(data_dir) do
+    command = "cat " + files.join(" ") + " | gzip -c >data.gz"
+    unless system command
+      $stderr.printf "ERROR: couldn't execute %p: %p", command, $?
+      exit 1
+    end
+  end
+
+  return data_dir + "/data.gz"
+end
+
+
+def upload_results(result_id, result_filename, local_path)
+  results_path = "/var/lib/fantail/topo-query/results/" + result_filename
+  command = sprintf "rsync -a --remove-source-files %s <RESULTS_SSH_USER>@<RESULTS_HOST>:%s",
+                    local_path, results_path
+
+  sh command, result_id
+  return results_path
+end
+
+
+def sh(command, result_id)
+  $stderr.puts command
+  unless system(command)
+    message = sprintf "couldn't execute '%s'", command
+    $stderr.puts "ERROR: " + message
+    $db_write.write ["TOQ-RESULT", result_id, "error", message]
+    exit 1
+  end
+end
+
+
+#===========================================================================
+
+def find_oldest_submitted_time
+  return $db.first_value_from "SELECT timestamp FROM ActiveJob
+                               WHERE state='SUBMITTED'
+                               ORDER BY timestamp LIMIT 1"
+end
+
+
+## State transitions ("-" means no record in a table):
+##
+##   ActiveJob    CompletedJob       Comments
+##   ---------    ---------------    ------------------------------------
+##   CREATED           -             # need to submit job to Comet
+##   SUBMITTED         -             # waiting on job to complete
+##   FINISHED     state=SUCCESS      # need to copy results from Comet
+##      -         state=FAIL         # job failed
+##      -         state=FAIL-COPY    # failed to copy successful job results
+
+# Update ActiveJob and CompletedJob tables upon job completion/failure.
+def update_completedjob_finished(comet_job_id, job_details, error)
+  $db.transaction do
+    row = $db.first_row_from "SELECT * FROM ActiveJob
+                              WHERE comet_job_id=?", comet_job_id
+    if row.empty?
+      $stderr.printf "WARNING: no record in ActiveJob with " \
+                     "Comet job ID %s: %s\n", comet_job_id,
+                     (job_details || "")
+      return
+    end
+    
+    job_id = row[:job_id]
+    if error
+      $db.execute "DELETE FROM ActiveJob WHERE job_id=?", job_id
+
+      $db.execute "INSERT INTO CompletedJob
+                   VALUES(?, ?, ?, ?, ?, ?)", job_id, Time.now.to_i,
+                  "FAIL", comet_job_id, job_details, error
+
+    else
+      if row[:state] == "FINISHED"
+        if $options.verbose
+          $stderr.printf "INFO: already saw finished Comet job ID %s: %s\n",
+                         comet_job_id, (job_details || "")
+        end
+
+      elsif row[:state] == "SUBMITTED"
+        $db.execute "UPDATE ActiveJob
+                     SET timestamp=?, state='FINISHED', attempt=1
+                     WHERE comet_job_id=?", Time.now.to_i, comet_job_id
+
+        $db.execute "INSERT INTO CompletedJob
+                     VALUES(?, ?, ?, ?, ?, ?)", job_id, Time.now.to_i,
+                    "SUCCESS", comet_job_id, job_details, nil
+
+      else  # CREATED
+        $stderr.printf "INTERNAL ERROR: update_completedjob_finished(): " \
+                       "unexpected ActiveJob.state value %p\n", row[:state]
+        exit 1
+      end
+    end
+  end
+end
+
+
+# Update ActiveJob and CompletedJob tables when a job had a false success;
+# that is, slurm returned a success job status but the data directory is
+# missing the file "_SUCCESS".
+def update_completedjob_false_success(job_id, error)
+  $db.transaction do
+    $db.execute "DELETE FROM ActiveJob WHERE job_id=?", job_id
+
+    $db.execute "UPDATE CompletedJob
+                 SET state='FAIL', error_message=?
+                 WHERE job_id=?", error, job_id
+  end
+end
+
+
+def update_activejob_attempt(job_id)
+  $db.execute "UPDATE ActiveJob
+               SET timestamp=?, attempt=attempt+1
+               WHERE job_id=?", Time.now.to_i, job_id
+end
+
+
+# Update ActiveJob and CompletedJob tables upon success/failure of copying
+# the results of a successful run.
+def update_completedjob_copied(job_id, error)
+  $db.transaction do
+    $db.execute "DELETE FROM ActiveJob WHERE job_id=?", job_id
+
+    if error
+      $db.execute "UPDATE CompletedJob
+                   SET timestamp=?, state='FAIL-COPY', error_message=?
+                   WHERE job_id=?", Time.now.to_i, error, job_id
+    end
+  end
+end
+
+
+def load_comet_result_id_mappings()
+  mappings = {}
+  $db.execute("SELECT j.result_id, a.comet_job_id
+               FROM Job j JOIN ActiveJob a ON j.id=a.job_id").each do |row|
+    mappings[row[:comet_job_id]] = row[:result_id]
+  end
+  mappings
+end
+
+
+#===========================================================================
+
+def parse_sacct(raw_output)
+  command = $options.bindir + "/parse-sacct"
+  json, status = Open3.capture2(command, :stdin_data => raw_output)
+  unless status.success?
+    $stderr.printf "ERROR: couldn't execute '%s': %p\n", command, status
+    exit 1
+  end
+
+  json
+end
+
+
+def starttime_options(t)
+  # XXX: sacct expects localtime, but the localtime of Comet, not the host
+  #      running this script.  May need to get the Comet timezone as a
+  #      command-line argument or determine this automatically.  We also
+  #      assume the clock of the host running this script is properly
+  #      synchronized.
+  starttime = t.strftime("%Y-%m-%dT%H:%M")
+  ["--starttime", starttime, "-u", $options.user]
+end
+
+
+#############################################################################
+# MAIN
+#############################################################################
+
+if $options.copy_results
+  copy_finished_results()
+  exit 0
+end
+
+if $options.check_submitted
+  timestamp = find_oldest_submitted_time()
+  unless timestamp
+    $stderr.puts "INFO: no pending submitted jobs; nothing to do"
+    exit 0
+  end
+
+  t = Time.at timestamp
+  options = starttime_options t
+
+elsif $options.job
+  options = ["-j ", $options.job]
+
+elsif $options.user
+  t = Time.now - $options.days_ago * 86400
+  options = starttime_options t
+
+else
+  $stderr.puts "ERROR: must specify one of --check-submitted, -j, or -u"
+  exit 1
+end
+
+puts "Connecting to #{$user_host} ..."
+on $user_host do |host|
+  command = [:sacct, "-o", $options.sacct_format, *options]
+  p command if $options.verbose
+  output = capture(*command)
+  puts output if $options.verbose
+
+  json = parse_sacct output
+  puts json if $options.verbose
+
+  results = JSON.parse json
+  process_results results
+end
+
+copy_finished_results()

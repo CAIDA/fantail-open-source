@@ -1,0 +1,357 @@
+#!/usr/bin/env ruby
+
+#############################################################################
+## Creates a Comet job based on command-line arguments and submits the job to
+## Comet.
+##
+## Alternatively, with --retry-only, this script only retries any failed
+## submits of jobs to Comet that are recorded in the state DB.
+##
+## When using this script as part of an automated pipeline connecting the
+## UI frontend to Comet, you should run this script with --no-submit to
+## create and record a job in the state DB, and then have a separate cron
+## job executing this script with --retry-only to actually submit jobs.
+## This separation of concerns creates additional latency but has the benefit
+## of being more robust against failures of job submission.
+##
+#############################################################################
+
+require 'optparse'
+require 'ostruct'
+require 'tempfile'
+
+require 'amalgalite'
+require 'sshkit'
+require 'sshkit/dsl'
+include SSHKit::DSL
+
+Thread.abort_on_exception = true
+
+$options = OpenStruct.new
+$options.notify = false
+$options.submit = true
+$options.result_id = ""  # unknown
+$options.user_id = 0  # unknown/anonymous
+$options.retry_only = false
+$options.max_attempts = 60
+$options.retry_delay = 10*60 # secs
+$options.max_retry_delay = 40*60 # secs
+$options.user = ENV['USER'] || ENV['LOGNAME'] || ENV['USERNAME'] || ""
+$options.host = "comet.sdsc.edu"
+$options.script_dir = "<HPC_USER_HOME>/spark-scripts"
+$options.qfiles_dir = "<HPC_USER_HOME>/spark-qfiles"
+$options.log_dir = "<HPC_USER_HOME>/spark-logs"
+$options.state_db = "state.db"
+$options.db_port = 2101
+$options.ts_sock = "/tmp/localts.sock"
+
+opts = OptionParser.new
+
+opts.on("--[no-]notify", TrueClass,
+        "notify of job failure/success to Vela (#{$options.notify})") do |v|
+  $options.notify = v
+end
+
+opts.on("--[no-]submit", TrueClass,
+        "submit job to Comet after recording job locally") do |v|
+  $options.submit = v
+end
+
+opts.on("--result-id", "=ID",
+        "arbitrary value to associate with submitted job") do |v|
+  $options.result_id = v
+end
+
+opts.on("--user-id", "=ID", Integer, "submitting user ID") do |v|
+  $options.user_id = v
+end
+
+opts.on("--task", "=STR", "Spark task") do |v|
+  $options.task = v
+end
+
+opts.on("--index", "=STR",
+        "Elasticsearch index pattern ('_all' for all)") do |v|
+  $options.index = v
+end
+
+opts.on("--query", "=STR",
+        "Elasticsearch query string (default: match all)") do |v|
+  $options.query = v
+end
+
+opts.on("--qfile", "=PATH",
+        "file containing Elasticsearch query string") do |v|
+  $options.qfile = v
+end
+
+opts.on("--do-retries", TrueClass,
+        "retry submitting jobs to Comet, then exit") do |v|
+  $options.do_retries = v
+end
+
+opts.on("--max-attempts", "=N", Integer,
+	"max copy attempts (#{$options.max_attempts})") do |v|
+  $options.max_attempts = v
+end
+
+opts.on("--retry-delay", "=N", Integer,
+	"secs delay between retry attempts (#{$options.retry_delay})") do |v|
+  $options.retry_delay = v
+end
+
+opts.on("--max-retry-delay", "=N", Integer,
+	"max secs delay between retry attempts "\
+        "(#{$options.max_retry_delay})") do |v|
+  $options.max_retry_delay = v
+end
+
+opts.on("-u", "--user", "=NAME",
+	"Comet username (#{$options.user})") do |v|
+  $options.user = v
+end
+
+opts.on("-h", "--host", "=HOSTNAME",
+	"Comet hostname (#{$options.host})") do |v|
+  $options.host = v
+end
+
+opts.on("--state-db", "=PATH",
+	"path to state database (#{$options.state_db})") do |v|
+  $options.state_db = v
+end
+
+opts.on("--db-port", "=NUM", Integer,
+	"toq interaction region portnum (#{$options.db_port})") do |v|
+  $options.db_port = v
+end
+
+opts.on("--ts-sock", "=FILE",
+	"tuple space socket (#{$options.ts_sock})") do |v|
+  $options.ts_sock = v
+end
+
+opts.on("-v", "--[no-]verbose", TrueClass,  "show detailed progress") do |v|
+  $options.verbose = v
+end
+
+begin
+  ARGV.replace opts.parse(*ARGV)
+rescue OptionParser::ParseError
+  $stderr.puts "ERROR: " + $!.to_s
+  $stderr.puts opts
+  exit 1
+end
+
+
+if $options.notify
+  require 'marinda'
+  $db_write = Marinda::Client.new $options.ts_sock,
+           :port => $options.db_port, :scope => :global
+end
+
+TASK_TO_SCRIPT = {
+  "hop-addrs" => "spark-hop-addrs.sb",
+  "ip-links" => "spark-ip-links.sb",
+  "ip-paths" => "spark-ip-paths.sb",
+  "ip-rtts" => "spark-ip-rtts.sb"
+}
+
+#----------------------------------------------------------------------------
+
+$db = Amalgalite::Database.new $options.state_db, "r+"
+$db.define_busy_handler do |n| true end   # always retry on busy
+
+
+#############################################################################
+
+def create_job(result_id, user_id, task, index, query)
+  $db.transaction do
+    $db.execute "INSERT INTO Job VALUES(NULL, ?, ?, ?, ?, ?, ?)",
+                result_id, user_id, Time.now.to_i, task, index, query
+    job_id = $db.last_insert_rowid
+
+    $db.execute "INSERT INTO ActiveJob VALUES(?, ?, 'CREATED', 0, NULL)",
+                job_id, Time.now.to_i
+
+    return job_id
+  end
+end
+
+
+def update_activejob(job_id, state, comet_job_id)
+  $db.execute "UPDATE ActiveJob
+               SET timestamp=?, state=?, attempt=1, comet_job_id=?
+               WHERE job_id=? ", Time.now.to_i, state, comet_job_id, job_id
+end
+
+
+def update_submit_attempt(job_id)
+  $db.execute "UPDATE ActiveJob
+               SET timestamp=?, attempt=attempt+1
+               WHERE job_id=? ", Time.now.to_i, job_id
+end
+
+
+def update_completedjob(job_id, is_success, error_message)
+  $db.transaction do
+    comet_job_id = $db.first_value_from "SELECT comet_job_id FROM ActiveJob
+                                         WHERE job_id=? ", job_id
+    # comet_job_id may be NULL if job submission never succeeded
+
+    $db.execute "DELETE FROM ActiveJob WHERE job_id=? ", job_id
+
+    $db.execute "INSERT INTO CompletedJob
+                 VALUES(?, ?, ?, ?, NULL, ?)", job_id, Time.now.to_i,
+                is_success, comet_job_id, error_message
+  end
+end
+
+
+#############################################################################
+
+def submit_job(job_id, result_id, task, index, query, qfile)
+  unless qfile
+    tmpfile = Tempfile.new "qfile"
+    tmpfile.write query
+    tmpfile.close
+    qfile = tmpfile.path
+  end
+
+  script_path = $options.script_dir + "/" + TASK_TO_SCRIPT[task]
+  remote_qfile = sprintf "%s/qfile.%d", $options.qfiles_dir, job_id
+
+  update_submit_attempt job_id
+
+  user_host = ($options.user != "" ? $options.user + "@" : "") + $options.host
+  puts "Connecting to #{user_host} ..."
+
+  retval = false
+  on user_host do |host|
+    upload! qfile, remote_qfile
+
+    # Need to chdir to log_dir so that sbatch will write log files there.
+    within $options.log_dir do
+      # Need to set SCRIPT_DIR so that the *.sb script can find the *.py file.
+      with SCRIPT_DIR: $options.script_dir do
+        command = [:sbatch, script_path, index, remote_qfile]
+        p command if $options.verbose
+
+        output = capture(*command)
+        puts output if $options.verbose
+
+        m = /^Submitted batch job (\S+)$/.match(output)
+        if m
+          comet_job_id = m[1]
+          printf "Successfully submitted job %d as Comet job %s.\n", job_id,
+                 comet_job_id
+          update_activejob job_id, "SUBMITTED", comet_job_id
+          retval = true
+          if $options.notify
+            $db_write.write ["TOQ-RESULT", result_id, "progress",
+                             ["spark", "Comet job submitted"]]
+          end
+        else
+          $stderr.printf "ERROR: couldn't submit job %d to Comet: %s\n",
+                         job_id, output
+          if $options.notify
+            $db_write.write ["TOQ-RESULT", result_id, "progress",
+                         ["spark", "Comet job submission failed; will retry"]]
+          end
+        end
+      end
+    end
+  end
+
+  retval
+end
+
+
+#############################################################################
+
+def retry_submits
+  now = Time.now.to_i
+  rows = []
+  $db.execute("SELECT j.id as job_id, j.result_id, j.task, j.es_index, j.query,
+                      a.timestamp, a.attempt
+               FROM Job j JOIN ActiveJob a ON j.id=a.job_id
+               WHERE a.state='CREATED'
+               ORDER BY a.timestamp").each do |row|
+    p row if $options.verbose
+    next if row[:attempt] >= $options.max_attempts
+
+    delay = [row[:attempt] * $options.retry_delay, $options.max_retry_delay].min
+    delta = now - row[:timestamp]
+    if delta < delay
+      $stderr.printf "INFO: not ready to retry submitting job %d; "\
+                     "%d secs to go\n", row[:job_id], delta
+    else
+      rows << row
+    end
+  end
+
+  rows.each do |row|
+    $stderr.printf "INFO: making attempt %d/%d at submitting job %d ...\n",
+                   row[:attempt], $options.max_attempts, row[:job_id]
+    submit_job row[:job_id], row[:result_id], row[:task],
+               row[:es_index], row[:query], nil
+  end
+end
+
+
+#############################################################################
+# MAIN
+#############################################################################
+
+if $options.do_retries
+  retry_submits()
+  exit 0  # always return success since failed submissions are tolerated
+end
+
+#----------------------------------------------------------------------------
+
+unless $options.task
+  $stderr.puts "ERROR: missing --task"
+  exit 1
+end
+
+unless TASK_TO_SCRIPT[$options.task]
+  options = TASK_TO_SCRIPT.keys.sort.join(", ")
+  $stderr.puts "ERROR: invalid --task; must be one of " + options
+  exit 1
+end
+
+unless $options.index
+  $stderr.puts "ERROR: missing --index"
+  exit 1
+end
+
+$options.index = "_all" if $options.index == "*"  # not strictly required
+
+if $options.query && $options.qfile
+  $stderr.puts "ERROR: must specify only one of --query or --qfile"
+  exit 1
+
+elsif !$options.query && $options.qfile
+  unless File.exist? $options.qfile
+    $stderr.puts "ERROR: --qfile '#{$options.qfile}' not found"
+    exit 1
+  end
+
+  $options.query = IO.read($options.qfile)
+
+#elsif $options.query && !$options.qfile  # nothing to do
+
+elsif !$options.query && !$options.qfile
+  $options.query = %q[{"query": {"match_all": {}}}]
+end
+
+job_id = create_job $options.result_id, $options.user_id, $options.task,
+                    $options.index, $options.query
+
+if $options.submit
+  unless submit_job job_id, $options.result_id, $options.task,
+                    $options.index, $options.query, $options.qfile
+    exit 1
+  end
+end

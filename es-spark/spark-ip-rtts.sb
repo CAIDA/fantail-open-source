@@ -1,0 +1,60 @@
+#!/bin/bash
+#SBATCH -A <SLURM_ACCOUNT>
+#SBATCH --job-name="ip-rtts"
+#SBATCH --output="ip-rtts.%j.%N.out"
+#SBATCH --partition=compute
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=24
+#SBATCH --mem=102400
+#SBATCH --export=ALL
+#SBATCH -t 12:00:00
+
+ES_INDEX=${1:?need Elasticsearch index name}
+ES_QFILE=$2
+
+if test -n "$ES_QFILE"; then
+    FILES_ARG="--files $ES_QFILE"
+    QFILE_ARG="--qfile `basename $ES_QFILE`"
+else
+    FILES_ARG=
+    QFILE_ARG=
+fi
+
+: ${SCRIPT_DIR:=$SLURM_SUBMIT_DIR}
+export PYSPARK_PYTHON="<HPC_USER_HOME>/.conda/envs/fantail-spark/bin/python3"
+
+### Environment setup for Hadoop and Spark
+export MODULEPATH=/share/apps/compute/modulefiles/applications:$MODULEPATH
+module load spark/2.4.0
+export HADOOP_CONF_DIR=$HOME/mycluster.conf
+export WORKDIR=`pwd`
+
+### Sleep for prolog race condition
+sleep 30s
+myhadoop-configure.sh
+
+### Start HDFS.  Starting YARN isn't necessary since Spark will be running in
+### standalone mode on our cluster.
+start-dfs.sh
+
+### Load in the necessary Spark environment variables
+cat >>$HADOOP_CONF_DIR/spark/spark-env.sh <<EOF
+export SPARK_LOCAL_DIRS="<SCRATCH_DIR>/$SLURM_JOB_ID/spark-tmp"
+EOF
+mkdir "<SCRATCH_DIR>/$SLURM_JOB_ID/spark-tmp"
+
+source $HADOOP_CONF_DIR/spark/spark-env.sh
+
+### Start the Spark masters and workers.  Do NOT use the start-all.sh provided 
+### by Spark, as they do not correctly honor $SPARK_CONF_DIR
+myspark start
+#hdfs dfs -mkdir -p /data
+spark-submit --executor-cores=24 --executor-memory=64G --jars "<PROJECT_STORAGE>/spark-es/elasticsearch-hadoop-7.4.0/dist/elasticsearch-spark-20_2.11-7.4.0.jar" $FILES_ARG $SCRIPT_DIR/spark-ip-rtts.py --server "<ELASTICSEARCH_HOST>" --index $ES_INDEX --out "file://<HPC_USER_HOME>/spark-jobs/$SLURM_JOB_ID" $QFILE_ARG
+#hdfs dfs -get /data/addr "<PROJECT_STORAGE>"
+
+### Shut down Spark and HDFS
+myspark stop
+stop-dfs.sh
+
+### Clean up
+myhadoop-cleanup.sh

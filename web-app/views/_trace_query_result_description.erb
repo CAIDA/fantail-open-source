@@ -1,0 +1,8 @@
+    <span class='descr_method'><%= @definition['method'] %></span> to
+    <span class='descr_destination'><%= escape_html(@trace[:target]) %></span>
+    <%= if @definition['original_target'] != @trace[:target] then " (<span class='descr_orig_dest'>" + escape_html(@definition['original_target']) + "</span>)" end %>
+    from
+    <span class='descr_source'><%= @trace[:source_name] %></span>
+    <%= if @definition['vp'] then " of <span class='descr_vp'>" + @definition['vp'] + "</span>" end %>
+    using
+    <span class='descr_protocol'><%= @definition['protocol'] %></span>

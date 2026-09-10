@@ -1,0 +1,23 @@
+#!/bin/sh
+
+STATE=${1:?need one/off}
+SERVER=${2:?need SERVER}
+YEAR=${3:?need YEAR}
+
+DIR=elasticsearch-api-input
+
+case "$STATE" in
+on|enable) INPUT="refresh-interval-enable.json";;
+off|disable) INPUT="refresh-interval-disable.json";;
+*) echo "Usage: $0 <on|enable|off|disable> <server> <year>"; exit 1;;
+esac
+
+while read M; do
+    INDEX_NAME="traces.$M.$YEAR"
+    echo $INDEX_NAME
+    curl -H "Content-Type: application/json" -XPUT "$SERVER:9200/$INDEX_NAME/_settings" --data-binary "@$DIR/$INPUT"
+    echo
+done
+
+#curl --silent "$SERVER:9200/_all/_settings" | python -mjson.tool | fgrep refresh_interval | sort | uniq -c
+#echo

@@ -1,0 +1,14 @@
+{
+  "aggs": {
+    "min_date": {
+      "min": {
+        "field": "timestamp"
+      }
+    },
+    "max_date": {
+      "max": {
+        "field": "timestamp"
+      }
+    }
+  }
+}

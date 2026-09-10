@@ -1,0 +1,40 @@
+table.traceroute {
+  white-space: nowrap;
+  border: hidden;
+  border-collapse:collapse;
+  margin: 20px;
+}
+
+table.traceroute td {
+  text-align: center;
+  padding: 5px;
+  border-left: hidden;
+  border-right: hidden;
+  border-top: 2px solid #DDD3FF; /* 9081c6; */
+  border-bottom: 2px solid #DDD3FF; /* 9081c6; */
+}
+
+table.traceroute td.rtt  {
+  text-align: right;
+}
+
+table.traceroute span.hostname {
+  font-weight: bold;
+}
+
+table.traceroute span.stop_reason {
+  font-weight: bold;
+  text-align: center;
+  color: #003EBA;
+}
+
+table.traceroute span.error {
+  font-weight: bold;
+  text-align: center;
+  color: red;
+}
+
+div.fraction {
+  background-color: #FFC77F;  /* #FBF0D4 */
+ text-align: left;
+}
