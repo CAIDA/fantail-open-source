@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Converts selected compressed warts files to JSON and imports traces into Elasticsearch.
 
 SERVER=${1:?need SERVER}
 YEAR=${2:?need YEAR}

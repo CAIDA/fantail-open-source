@@ -1,3 +1,4 @@
+// Restores form control values from query-string parameters.
 // preset.js  Copyright 2009-2010 by Richard L. Trethewey - All Rights Reserved
 // Permission is granted to use this code as long as this copyright notice
 // is left intact.  For more information, see http://www.rainbodesign.com/pub/
@@ -69,4 +70,3 @@ if (document.getElementById(theForm)) {			// try ID first
 } // endif document.getElementById
 return formElement;
 } // end findForm
-

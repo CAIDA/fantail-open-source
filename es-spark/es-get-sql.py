@@ -1,3 +1,4 @@
+# Displays the document count and schema of an example Elasticsearch index using Spark SQL.
 import sys
 from pyspark import SparkConf
 from pyspark.sql import SQLContext

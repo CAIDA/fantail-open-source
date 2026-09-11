@@ -1,3 +1,4 @@
+-- Defines SQLite tables and indexes for tracking Comet job submissions and results.
 CREATE TABLE IF NOT EXISTS Job
 (
   id             INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,

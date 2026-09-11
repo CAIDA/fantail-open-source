@@ -1,3 +1,4 @@
+<%# Renders a form that resubmits a completed traceroute query. %>
   <form method='POST' action='<%= @base_route %>'>
   <% URI.decode_www_form(@task[:form_vars]).each do |key, value| %>
   <input type='hidden' name='<%= key %>' value='<%= value %>'>
@@ -8,4 +9,3 @@
   <p>
   <a href="<%= @base_route + "?" + @task[:form_vars] %>">Modify query parameters and execute a new query.</a>
   </p>
-

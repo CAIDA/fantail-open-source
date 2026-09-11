@@ -1,4 +1,5 @@
 #!/bin/bash
+# Runs Spark IP-hop RTT statistics in a Comet Slurm allocation.
 #SBATCH -A <SLURM_ACCOUNT>
 #SBATCH --job-name="ip-rtts"
 #SBATCH --output="ip-rtts.%j.%N.out"

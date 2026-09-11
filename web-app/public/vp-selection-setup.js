@@ -1,3 +1,4 @@
+// Builds browser-side lookup tables for vantage-point selection and metadata.
 // Process cctlds.js
 
 var continent_to_name = new Map();

@@ -1,3 +1,4 @@
+# Extracts unique hop addresses from an example Elasticsearch index using Spark RDDs.
 import json
 import sys
 

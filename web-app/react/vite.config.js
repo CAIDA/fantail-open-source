@@ -1,3 +1,4 @@
+// Configures Vite to build the React target-selection component.
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 

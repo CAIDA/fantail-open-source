@@ -1,3 +1,4 @@
+// Implements vantage-point filtering and data-availability controls in query forms.
 function clearSelectedOptions(id) {
     let element = document.getElementById(id);
     for (let i = 0; i < element.length; i++) {

@@ -1,9 +1,14 @@
 # FANTAIL
 Large-scale traceroute topology query and analysis system.
 
+> [!WARNING]
+> This repository is an archival open-source release. It may not build or run
+> without modification and may depend on services that are no longer available.
+
 
 ## Table of Contents
 * [Introduction](#introduction)
+* [Dependencies](#dependencies)
 * [Technologies Used](#technologies-used)
 * [Features](#features)
 * [Setup](#setup)
@@ -16,6 +21,12 @@ Large-scale traceroute topology query and analysis system.
 FANTAIL is a system for storing and retrieving traceroutes via a query
 page (`<PROJECT_URL>`). The [aliasq](<ALIASQ_REPO_URL>)
 repository includes scripts to add annotations from other datasets.
+
+
+## Dependencies
+See [DEPENDENCIES.md](DEPENDENCIES.md) for an inventory of required CAIDA
+datasets and repositories, retired or internal services, runtime software,
+generated data files, and sanitized deployment-specific placeholders.
 
 
 ## Technologies Used
@@ -257,4 +268,4 @@ To do:
 
 
 ## Contact
-For more information, contact <SUPPORT_EMAIL>
+The historical project contact is `<SUPPORT_EMAIL>`.

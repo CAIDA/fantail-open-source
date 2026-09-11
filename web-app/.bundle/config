@@ -1,2 +1,3 @@
 ---
+# Directs Bundler to install the web application's gems under vendor/bundle.
 BUNDLE_PATH: "vendor/bundle"

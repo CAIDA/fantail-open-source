@@ -1,3 +1,5 @@
+<!-- Documents installation and use of the FANTAIL command-line API client. -->
+
 ## Table of Contents
 
 * [Synopsis](#synopsis)

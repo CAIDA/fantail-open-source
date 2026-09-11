@@ -1,3 +1,4 @@
+-- Defines SQLite tables and indexes for web accounts, queries, and API task state.
 CREATE TABLE IF NOT EXISTS Accounts
 (
   id           INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,

@@ -1,3 +1,4 @@
+# Excludes generated configuration, metadata, databases, and vendored gems.
 config.yaml
 public/vp-avail.js
 public/vp-metadata.js

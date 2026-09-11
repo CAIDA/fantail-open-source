@@ -1,3 +1,4 @@
+// Configures ESLint for the React target-selection component.
 import js from '@eslint/js'
 import globals from 'globals'
 import react from 'eslint-plugin-react'

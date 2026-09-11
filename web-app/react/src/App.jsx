@@ -1,3 +1,4 @@
+// Defines the React target selector for prefix, ASN, and country query inputs.
 import { useState, useEffect, useRef } from 'react'
 
 const AS2PREFIX_API_BASE_URL = (globalThis.AS2PREFIX_API_BASE_URL || '/as2prefix').replace(/\/$/, '')

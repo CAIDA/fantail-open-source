@@ -1,3 +1,4 @@
+<%# Renders the method, destination, and source summary for query results. %>
     <span class='descr_method'><%= @definition['method'] %></span> to
     <span class='descr_destination'><%= escape_html(@trace[:target]) %></span>
     <%= if @definition['original_target'] != @trace[:target] then " (<span class='descr_orig_dest'>" + escape_html(@definition['original_target']) + "</span>)" end %>

@@ -1,3 +1,4 @@
+/* Styles traceroute result tables, hop details, and result status messages. */
 table.traceroute {
   white-space: nowrap;
   border: hidden;

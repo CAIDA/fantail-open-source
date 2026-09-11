@@ -1,3 +1,4 @@
+# Excludes generated React build output, dependency trees, logs, and editor files.
 # Logs
 logs
 *.log

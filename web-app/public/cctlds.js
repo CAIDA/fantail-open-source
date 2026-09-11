@@ -1,3 +1,4 @@
+// Provides browser-side ISO country and continent mappings for vantage-point filters.
 var iso3166_cctlds = 
 [{"code":"AF","name":"Afghanistan","continent_code":"AS"},
 {"code":"AX","name":"Åland Islands","continent_code":"EU"},

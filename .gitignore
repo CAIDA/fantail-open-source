@@ -1,0 +1,36 @@
+# Excludes local development, build, import, and runtime artifacts.
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Rust
+/scjson2fantail/target/
+
+# Import working files
+/files-*
+/monitors-*
+
+# Runtime output and databases
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.log
+*.out
+*.err
+/step-results/
+/web-app/public/results/
+
+# Generated web metadata and documentation
+/web-app/vp-avail.json
+/web-app/docs/fantail-api.html
+/web-app/docs/file-formats.html

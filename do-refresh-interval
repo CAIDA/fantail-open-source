@@ -1,4 +1,5 @@
 #!/bin/sh
+# Enables or disables Elasticsearch refresh for the supplied monitors and year.
 
 STATE=${1:?need one/off}
 SERVER=${2:?need SERVER}

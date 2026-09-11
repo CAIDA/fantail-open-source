@@ -1,3 +1,4 @@
+# Declares the Rust scjson2fantail converter package and its dependencies.
 [package]
 name = "scjson2fantail"
 version = "0.1.0"

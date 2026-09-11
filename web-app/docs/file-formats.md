@@ -1,3 +1,5 @@
+<!-- Defines the traceroute, annotation, and analysis-result formats used by FANTAIL. -->
+
 ## Table of Contents
 
 * [Traceroute Format](#traceroute-format)

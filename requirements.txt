@@ -1,3 +1,4 @@
+# Lists Python dependencies for FANTAIL command-line tools and worker scripts.
 docopt
 elasticsearch
 elasticsearch-dsl

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Creates yearly monitor indexes, disables refresh, and imports trace files.
 
 SERVER=${1:?need SERVER}
 YEAR=${2:?need YEAR}

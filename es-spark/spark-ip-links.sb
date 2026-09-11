@@ -1,4 +1,5 @@
 #!/bin/bash
+# Runs Spark IP-link extraction in a Comet Slurm allocation.
 #SBATCH -A <SLURM_ACCOUNT>
 #SBATCH --job-name="ip-links"
 #SBATCH --output="ip-links.%j.%N.out"

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Reads warts file paths from stdin and writes unique monitor names for a year.
 
 YEAR=${1:?need YEAR}
 

@@ -1,3 +1,4 @@
+// Implements the legacy browser-side target selector for prefixes, ASNs, and countries.
 const AS2PREFIX_API_BASE_URL = (globalThis.AS2PREFIX_API_BASE_URL || '/as2prefix').replace(/\/$/, '')
 
 const as2prefixUrl = (path) => `${AS2PREFIX_API_BASE_URL}${path}`
